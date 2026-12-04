@@ -1,0 +1,2265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Particle Christmas Tree · Cinematic</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #02040a; }
+  canvas { display: block; }
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    background: radial-gradient(circle at 50% 46%, rgba(0,0,0,0) 34%, rgba(0,0,0,0.58) 100%);
+  }
+  #title {
+    position: fixed; left: 0; right: 0; bottom: 9.5vh; text-align: center; pointer-events: none; z-index: 6;
+    font-family: "Georgia", "Times New Roman", "Songti SC", serif; font-style: italic;
+    font-size: clamp(26px, 5vw, 60px); letter-spacing: 0.06em; color: #fff6dd;
+    opacity: 0; transform: translateY(10px);
+    transition: opacity 2.6s ease, transform 2.6s ease;
+    text-shadow: 0 0 12px rgba(255,226,160,.85), 0 0 42px rgba(255,190,90,.45), 0 0 90px rgba(120,200,255,.35);
+  }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: 2.4vh; text-align: center; pointer-events: none; z-index: 6;
+    font-family: system-ui, -apple-system, "PingFang SC", sans-serif; font-size: 11px;
+    letter-spacing: 0.22em; color: rgba(200,220,255,.30);
+    opacity: 0; transition: opacity 2s ease;
+  }
+  /* 左侧滚动的代码流：全程常驻，跟着树一起生成、不随镜头退场 */
+  #codeRain {
+    position: fixed;
+    left: clamp(12px, 2.8vw, 48px);
+    top: 14.5vh;
+    width: clamp(172px, 22vw, 312px);
+    height: 71vh;
+    pointer-events: none;
+    z-index: 3;
+    opacity: 0;
+    filter: drop-shadow(0 0 7px rgba(130, 200, 255, 0.42));
+  }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="vignette"></div>
+<canvas id="codeRain"></canvas>
+<div id="title">Merry Christmas</div>
+<div id="hint">拖拽旋转 · 滚轮缩放 · 按 R 重播</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// === 场景 ===
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x03060f);
+
+const camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, 0.1, 500);
+camera.position.set(0, 9.0, 21);
+
+// === 渲染器 ===
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+// === 控制器 ===
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 3.85, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 7;
+controls.maxDistance = 36;
+controls.maxPolarAngle = Math.PI * 0.53;
+controls.enablePan = false;
+controls.enabled = false;   // 开场自动运镜，结尾才交给用户
+controls.update();
+
+// === 后处理：辉光 ===
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.62, 0.72, 0.30);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+// === 贴图工具 ===
+function makeTexture(size, draw) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = size;
+  draw(cv.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const glowTex = makeTexture(256, (ctx, s) => {
+  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  g.addColorStop(0.00, 'rgba(255,255,255,1)');
+  g.addColorStop(0.20, 'rgba(255,255,255,0.52)');
+  g.addColorStop(0.52, 'rgba(255,255,255,0.11)');
+  g.addColorStop(1.00, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+});
+
+const auroraTex = makeTexture(512, (ctx, s) => {
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 90; i++) {
+    const x = Math.random() * s;
+    const w = 4 + Math.random() * 44;
+    const top = Math.random() * s * 0.45;
+    const c = Math.random() < 0.6 ? '150,255,205' : '105,195,255';
+    const g = ctx.createLinearGradient(0, top, 0, s);
+    g.addColorStop(0.0, `rgba(${c},0)`);
+    g.addColorStop(0.35, `rgba(${c},${0.08 + Math.random() * 0.16})`);
+    g.addColorStop(1.0, `rgba(${c},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(x, top, w, s - top);
+  }
+  ctx.globalCompositeOperation = 'destination-in';
+  const fade = ctx.createLinearGradient(0, 0, 0, s);
+  fade.addColorStop(0, 'rgba(255,255,255,0.95)');
+  fade.addColorStop(0.55, 'rgba(255,255,255,0.4)');
+  fade.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, s, s);
+});
+
+const groundTex = makeTexture(512, (ctx, s) => {
+  const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+  g.addColorStop(0.00, 'rgba(140,195,250,0.42)');
+  g.addColorStop(0.30, 'rgba(80,150,215,0.15)');
+  g.addColorStop(0.62, 'rgba(45,100,170,0.05)');
+  g.addColorStop(1.00, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+});
+
+// === 圣诞树粒子数据 ===
+const H = 8.6;                 // 树冠高度
+const R = 3.72;                 // 树冠底部半径（比上一版略收）
+const TREE_BASE = 1.15;        // 树冠离地高度：留出露在外面的金色树干
+const TIERS = 5;               // 树冠分层数：一层压一层的锥裙
+const TIER_H = H / TIERS;
+const nodes = [];
+
+// 层与层之间的外扩量：只有几个百分点，肉眼是“轻微起伏”而非明显的锥裙
+const TIER_STEP = 0.07;
+
+// 不分层的整体包络（圆锥主体）
+function envelope(dy) {
+  return R * Math.pow(1 - Math.min(Math.max(dy / H, 0), 1), 0.95);
+}
+
+// 某层裙摆的半径 = 该高度包络 + 一点点外扩
+function tierRadius(i) {
+  return envelope(i * TIER_H) * (1 + TIER_STEP);
+}
+
+// 传入绝对高度，返回该处半径：贴着包络走，只在每层下沿微微鼓出一点
+function radiusAt(y) {
+  const dy = y - TREE_BASE;
+  if (dy <= 0) return tierRadius(0);
+  const i = Math.min(Math.floor(dy / TIER_H), TIERS - 1);
+  const tl = Math.min(Math.max((dy - i * TIER_H) / TIER_H, 0), 1);
+  return envelope(dy) * (1 + TIER_STEP * Math.pow(1 - tl, 1.3));
+}
+
+// 不分层的平滑包络：给穿行全树的光点/拖尾用，避免在层间跳变
+function radiusSmooth(y) {
+  const dy = Math.min(Math.max(y - TREE_BASE, 0), H);
+  return R * Math.pow(1 - dy / H, 0.95);
+}
+function addNode(x, y, z, color, size) {
+  nodes.push({ x, y, z, c: color, s: size });
+}
+const C_ICY = new THREE.Color(0xc9dcff);
+const C_GOLD = new THREE.Color(0xffcf92);
+const C_CYAN = new THREE.Color(0x9ee6ff);
+const C_WARM = new THREE.Color(0xffd79a);
+const C_WHITE = new THREE.Color(0xffffff);
+
+// 1) 树体粒子云：五层锥裙，一层压一层，每层下沿比上层宽
+const BODY_N = 12200;              // 树体加宽后按面积补回密度
+const tierW = [];
+let tierWSum = 0;
+for (let k = 0; k < TIERS; k++) {
+  const w = Math.pow(1 - k / TIERS, 1.45);          // 底层面积大，粒子更多
+  tierW.push(w);
+  tierWSum += w;
+}
+for (let ti = 0; ti < TIERS; ti++) {
+  const rb = tierRadius(ti);
+  const count = Math.round(BODY_N * tierW[ti] / tierWSum);
+  for (let j = 0; j < count; j++) {
+    // 层内：裙摆处密，往上收成尖（留一点宽度，别全堆到轴上）
+    const tl = 0.985 * (1 - Math.pow(1 - Math.random(), 1 / 2.4));
+    const ang = Math.random() * Math.PI * 2;
+    const dy = (ti + tl) * TIER_H;
+    // 裙边外沿做成很浅的波浪，像一圈枝叶
+    const wave = 1 + 0.045 * Math.sin(ang * 7 + ti * 1.7);
+    const rShell = envelope(dy) * (1 + TIER_STEP * Math.pow(1 - tl, 1.3)) * wave;
+    const shell = Math.random() < 0.88 ? 0.88 + Math.random() * 0.13 : Math.random() * 0.72;
+    const r = rShell * shell;
+    const roll = Math.random();
+    let col = C_ICY, size = 0.30 + Math.random() * 0.58;
+    if (roll > 0.48 && roll <= 0.80) col = C_GOLD;
+    else if (roll > 0.80 && roll <= 0.93) col = C_CYAN;
+    else if (roll > 0.94) { col = C_WHITE; size = 1.5 + Math.random() * 1.1; }
+    const b = 0.74 + Math.random() * 0.58;
+    // 裙边下沿向下垂，把下一层的尖盖住（一层压一层）
+    const sag = (ti === 0 ? -0.03 : -0.12) * (envelope(dy) / R) * Math.pow(1 - tl, 1.9);
+    const droop = -0.08 * (r / R) * (1 - tl * 0.5);
+    addNode(
+      Math.cos(ang) * r,
+      TREE_BASE + ti * TIER_H + tl * TIER_H + sag + droop + (Math.random() - 0.5) * 0.15,
+      Math.sin(ang) * r,
+      new THREE.Color(col.r * b, col.g * b, col.b * b), size
+    );
+  }
+}
+
+// 2) 螺旋灯带：绕树身向上缠绕的金色光链
+const C_LED = new THREE.Color(0xffbb6e);
+for (let g = 0; g < 7; g++) {
+  const offset = (g / 7) * Math.PI * 2;
+  const steps = 540;
+  for (let i = 0; i < steps; i++) {
+    const t = i / steps;
+    const y = TREE_BASE + H * (0.03 + t * 0.95);
+    const rbMin = tierRadius(Math.min(Math.floor((y - TREE_BASE) / TIER_H), TIERS - 1)) * 0.22;
+    const ang = offset + t * Math.PI * 2 * 2.35;
+    const r = Math.max(radiusAt(y), rbMin) * 1.06;
+    const big = i % 9 === 0;
+    addNode(
+      Math.cos(ang) * r, y + (Math.random() - 0.5) * 0.04, Math.sin(ang) * r,
+      big ? C_WHITE : C_LED,
+      big ? 2.4 + Math.random() * 0.9 : 1.05 + Math.random() * 0.7
+    );
+  }
+}
+
+// 2b) 反向细光带：让树身出现交错的丝带纹路
+const C_SILK = new THREE.Color(0xbcd8ff);
+for (let g = 0; g < 4; g++) {
+  const offset = (g / 4) * Math.PI * 2;
+  const steps = 320;
+  for (let i = 0; i < steps; i++) {
+    const t = i / steps;
+    const y = TREE_BASE + H * (0.05 + t * 0.9);
+    const ang = offset - t * Math.PI * 2 * 1.6;
+    const r = Math.max(radiusAt(y), 0.30) * 1.05;
+    addNode(Math.cos(ang) * r, y, Math.sin(ang) * r, C_SILK, 0.55 + Math.random() * 0.4);
+  }
+}
+
+// 3) 内部柔光核心
+for (let i = 0; i < 900; i++) {
+  const y = TREE_BASE + H * (1 - Math.sqrt(Math.random())) * 0.95;
+  const ang = Math.random() * Math.PI * 2;
+  const r = radiusAt(y) * Math.random() * 0.5;
+  addNode(Math.cos(ang) * r, y, Math.sin(ang) * r,
+    new THREE.Color(C_WARM.r * 0.7, C_WARM.g * 0.7, C_WARM.b * 0.7), 0.4 + Math.random() * 0.45);
+}
+
+// 3b) 金色树干：密集粒子柱，底部外扩如根盘，跟着树一起从地里长出来
+const C_TRUNK = new THREE.Color(0xffb04a);
+const C_TRUNK_HI = new THREE.Color(0xffe3ae);
+const TRUNK_Y0 = -0.16;
+const TRUNK_Y1 = TREE_BASE + H * 0.74;   // 一直延伸进树冠内部
+const TRUNK_ROWS = 430;
+const TRUNK_COLS = 22;
+for (let row = 0; row < TRUNK_ROWS; row++) {
+  const u = row / (TRUNK_ROWS - 1);
+  const t = Math.pow(u, 1.25);           // 行距下密上疏，露在地面的那截保持密实
+  const y = TRUNK_Y0 + (TRUNK_Y1 - TRUNK_Y0) * t;
+  // 越往上越细，末端几乎收成一条线
+  const baseR = 0.66 * (1 - 0.92 * Math.pow(t, 0.85)) + 0.012;
+  // 越往上越淡：过半基本看不出，再往上彻底消失
+  const fade = Math.pow(1 - t, 2.15) * (0.70 + Math.random() * 0.50);
+  if (fade < 0.004) continue;
+  for (let c = 0; c < TRUNK_COLS; c++) {
+    const ang = (c / TRUNK_COLS) * Math.PI * 2 + row * 0.06 + Math.random() * 0.1;
+    const shell = Math.random() < 0.86 ? 0.86 + Math.random() * 0.14 : Math.random() * 0.8;
+    const rad = baseR * shell;
+    const b = (0.95 + Math.random() * 0.55) * fade;
+    const hi = Math.random() < 0.10 * (1 - t);     // 高光颗粒只留在下半段
+    const col = hi ? C_TRUNK_HI : C_TRUNK;
+    const sz = ((hi ? 1.7 : 0.72) + Math.random() * 0.5) * (0.6 + 0.4 * (1 - t));
+    addNode(
+      Math.cos(ang) * rad,
+      y + (Math.random() - 0.5) * 0.03,
+      Math.sin(ang) * rad,
+      new THREE.Color(col.r * b, col.g * b, col.b * b), sz
+    );
+  }
+}
+
+// 4) 表面挂饰
+for (let i = 0; i < 46; i++) {
+  const y = TREE_BASE + 0.5 + Math.random() * (H - 1.2);
+  const ang = Math.random() * Math.PI * 2;
+  const r = radiusAt(y) * 1.05;
+  addNode(Math.cos(ang) * r, y, Math.sin(ang) * r,
+    Math.random() < 0.4 ? C_CYAN : C_WHITE, 2.4 + Math.random() * 1.2);
+}
+
+// === 组装几何体 ===
+const N = nodes.length;
+const target = new Float32Array(N * 3);
+const start = new Float32Array(N * 3);
+const drift = new Float32Array(N * 3);
+const colors = new Float32Array(N * 3);
+const sizes = new Float32Array(N);
+const delays = new Float32Array(N);
+const phases = new Float32Array(N);
+
+for (let i = 0; i < N; i++) {
+  const n = nodes[i];
+  target[i * 3] = n.x; target[i * 3 + 1] = n.y; target[i * 3 + 2] = n.z;
+
+  const a = Math.random() * Math.PI * 2;
+  const rad = 6 + Math.random() * 18;
+  start[i * 3] = Math.cos(a) * rad;
+  start[i * 3 + 1] = -14 - Math.random() * 22;
+  start[i * 3 + 2] = Math.sin(a) * rad;
+
+  const tangent = a + Math.PI * 0.5;
+  drift[i * 3] = Math.cos(tangent) * (1.2 + Math.random() * 2.4);
+  drift[i * 3 + 1] = (Math.random() - 0.25) * 2.0;
+  drift[i * 3 + 2] = Math.sin(tangent) * (1.2 + Math.random() * 2.4);
+
+  colors[i * 3] = n.c.r; colors[i * 3 + 1] = n.c.g; colors[i * 3 + 2] = n.c.b;
+  sizes[i] = n.s;
+  delays[i] = Math.min(0.86, 0.03 + Math.max(0, (n.y - TREE_BASE) / H) * 0.74 + Math.random() * 0.09);
+  phases[i] = Math.random();
+}
+
+const treeGeo = new THREE.BufferGeometry();
+treeGeo.setAttribute('position', new THREE.BufferAttribute(target.slice(), 3));
+treeGeo.setAttribute('aTarget', new THREE.BufferAttribute(target, 3));
+treeGeo.setAttribute('aStart', new THREE.BufferAttribute(start, 3));
+treeGeo.setAttribute('aDrift', new THREE.BufferAttribute(drift, 3));
+treeGeo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+treeGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+treeGeo.setAttribute('aDelay', new THREE.BufferAttribute(delays, 1));
+treeGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+
+// === 粒子着色器 ===
+const VERT = /* glsl */`
+uniform float uTime;
+uniform float uProgress;
+uniform float uSize;
+uniform float uPixelRatio;
+uniform float uReflect;
+
+attribute vec3 aTarget;
+attribute vec3 aStart;
+attribute vec3 aDrift;
+attribute vec3 aColor;
+attribute float aSize;
+attribute float aDelay;
+attribute float aPhase;
+
+varying vec3 vColor;
+varying float vAlpha;
+
+void main() {
+  // 落位进度：高度越低越早，形成自下而上的生长
+  float p = clamp((uProgress - aDelay) / 0.20, 0.0, 1.0);
+  float e = 1.0 - pow(1.0 - p, 3.0);
+
+  vec3 pos = mix(aStart, aTarget, e);
+  pos += aDrift * sin(p * 3.14159265) * (1.0 - p * 0.35);
+
+  // 到位后的轻微呼吸
+  float idle = smoothstep(0.88, 1.0, p);
+  pos.x += sin(uTime * 0.8 + aPhase * 6.283) * 0.028 * idle;
+  pos.y += cos(uTime * 1.1 + aPhase * 5.0) * 0.028 * idle;
+  pos.z += sin(uTime * 0.9 + aPhase * 3.7) * 0.028 * idle;
+
+  vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+  vec4 mvPosition = viewMatrix * worldPos;
+  gl_Position = projectionMatrix * mvPosition;
+
+  float dist = max(-mvPosition.z, 0.001);
+  gl_PointSize = clamp(aSize * uSize * uPixelRatio / dist, 0.7, 30.0);
+
+  float appear = smoothstep(0.0, 0.14, p);
+  float twinkle = 0.70 + 0.30 * sin(uTime * 2.2 + aPhase * 13.0);
+  vAlpha = appear * (0.10 + 0.90 * e) * twinkle;
+
+  // 倒影只在粒子落位后出现，并随深度衰减
+  if (uReflect > 0.5) {
+    vAlpha *= smoothstep(0.82, 0.999, p) * smoothstep(-8.5, 0.0, worldPos.y);
+  }
+
+  vColor = aColor;
+}
+`;
+
+const FRAG = /* glsl */`
+uniform float uOpacity;
+uniform float uDim;
+varying vec3 vColor;
+varying float vAlpha;
+
+void main() {
+  vec2 c = gl_PointCoord - 0.5;
+  float d = length(c);
+  if (d > 0.5) discard;
+  float a = smoothstep(0.5, 0.03, d);
+  a = pow(a, 1.5);
+  gl_FragColor = vec4(vColor * uDim, a * vAlpha * uOpacity);
+}
+`;
+
+function makeTreeMaterial(reflect) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uProgress: { value: 0 },
+      uSize: { value: 20.5 },
+      uPixelRatio: { value: Math.min(devicePixelRatio, 2) },
+      uReflect: { value: reflect ? 1 : 0 },
+      uOpacity: { value: reflect ? 0.30 : 1.0 },
+      uDim: { value: reflect ? 0.9 : 1.56 }
+    },
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    transparent: true,
+    depthWrite: false,
+    depthTest: !reflect,
+    blending: THREE.AdditiveBlending
+  });
+}
+
+const treeGroup = new THREE.Group();
+scene.add(treeGroup);
+
+const matTree = makeTreeMaterial(false);
+const treePoints = new THREE.Points(treeGeo, matTree);
+treePoints.renderOrder = 3;
+treeGroup.add(treePoints);
+
+const matReflect = makeTreeMaterial(true);
+const reflectPoints = new THREE.Points(treeGeo, matReflect);
+reflectPoints.scale.set(1, -1, 1);
+reflectPoints.renderOrder = 2;
+treeGroup.add(reflectPoints);
+
+const treeMats = [matTree, matReflect];
+
+// 树身背后的柔和光雾
+const haze = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: glowTex, color: 0x8fc2ff, transparent: true, opacity: 0.1,
+  blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false
+}));
+haze.scale.set(20, 17, 1);
+haze.position.set(0, 4.4, -1.2);
+haze.renderOrder = 1;
+treeGroup.add(haze);
+
+// === 顶部五角星 ===
+const starGroup = new THREE.Group();
+starGroup.position.set(0, TREE_BASE + H + 0.58, 0);
+treeGroup.add(starGroup);
+
+const starMats = [];
+const shape = new THREE.Shape();
+for (let i = 0; i < 10; i++) {
+  const rr = i % 2 === 0 ? 1.02 : 0.42;
+  const ang = Math.PI / 2 + (i * Math.PI) / 5;
+  const px = Math.cos(ang) * rr, py = Math.sin(ang) * rr;
+  i === 0 ? shape.moveTo(px, py) : shape.lineTo(px, py);
+}
+shape.closePath();
+
+const starMat = new THREE.MeshBasicMaterial({
+  color: 0xffedb8, transparent: true, opacity: 0,
+  depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide
+});
+starMats.push(starMat);
+starGroup.add(new THREE.Mesh(new THREE.ShapeGeometry(shape, 1), starMat));
+
+function addSprite(color, scale, opacityRole) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: glowTex, color, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false
+  }));
+  sp.scale.set(scale[0], scale[1], 1);
+  starGroup.add(sp);
+  starMats.push(sp.material);
+  return sp;
+}
+
+addSprite(0xffe6a8, [2.0, 2.0]);
+addSprite(0xffffff, [0.6, 0.6]);
+
+const rays = [];
+for (let i = 0; i < 4; i++) {
+  const sp = addSprite(0xffeec0, [i % 2 === 0 ? 6.2 : 4.2, 0.15]);
+  sp.material.rotation = (i * Math.PI) / 4;
+  rays.push(sp);
+}
+
+// 点亮瞬间向外炸开的一团光
+const litFlash = addSprite(0xfff4d6, [1, 1]);
+litFlash.material.opacity = 0;
+
+// 点亮瞬间的补光，让树冠顶部跟着亮一下
+const starLight = new THREE.PointLight(0xffe2b0, 0, 30, 1.5);
+starLight.position.set(0, 0, 0);
+starGroup.add(starLight);
+
+// === 点亮时炸出的一群小星星（只放一次） ===
+const miniStarTex = makeTexture(128, (ctx, s) => {
+  const c = s / 2, R = s * 0.44, r = R * 0.42;
+  ctx.translate(c, c);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 === 0 ? R : r;
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.shadowColor = 'rgba(255,255,255,1)';
+  ctx.shadowBlur = s * 0.10;      // 柔化边缘，缩小后不出现硬锯齿
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.fill();
+});
+
+const MINI_N = 18;
+const MINI_G = 3.2;                 // 重力很小 —— 小星星是慢慢飘下来的
+const miniPos = new Float32Array(MINI_N * 3);
+const miniCol = new Float32Array(MINI_N * 3);
+const miniVel = new Float32Array(MINI_N * 3);
+const miniLife = new Float32Array(MINI_N);
+const miniGeo = new THREE.BufferGeometry();
+miniGeo.setAttribute('position', new THREE.BufferAttribute(miniPos, 3));
+miniGeo.setAttribute('color', new THREE.BufferAttribute(miniCol, 3));
+const miniStars = new THREE.Points(miniGeo, new THREE.PointsMaterial({
+  size: 0.40, map: miniStarTex, vertexColors: true, transparent: true, opacity: 1,
+  depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true
+}));
+miniStars.frustumCulled = false;    // 坐标逐帧改写，包围球不可信
+miniStars.renderOrder = 5;
+miniStars.visible = false;
+scene.add(miniStars);
+
+// === 小星星落水：玫瑰金颗粒涟漪 ===
+const ROSE_GOLD = 0xffb6a6;         // 玫瑰金：粉调的金，落在深水上不发橘
+const ringTex = makeTexture(256, (ctx, s) => {
+  const c = s / 2;
+  const g = ctx.createRadialGradient(c, c, 0, c, c, c);
+  g.addColorStop(0.00, 'rgba(255,255,255,0)');
+  g.addColorStop(0.44, 'rgba(255,255,255,0)');
+  g.addColorStop(0.58, 'rgba(255,255,255,0.035)'); // 内圈：一圈余波
+  g.addColorStop(0.66, 'rgba(255,255,255,0.012)');
+  g.addColorStop(0.72, 'rgba(255,255,255,0.03)');
+  g.addColorStop(0.80, 'rgba(255,255,255,0.072)');
+  g.addColorStop(0.88, 'rgba(255,255,255,0.135)'); // 主环：宽而散的一层柔光
+  g.addColorStop(0.95, 'rgba(255,255,255,0.05)');
+  g.addColorStop(1.00, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+});
+const GOLD_N = 20;
+const goldGeo = new THREE.PlaneGeometry(1, 1);
+const goldRings = [];
+for (let i = 0; i < GOLD_N; i++) {
+  const m = new THREE.MeshBasicMaterial({
+    map: ringTex, color: ROSE_GOLD, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  });
+  const mesh = new THREE.Mesh(goldGeo, m);
+  mesh.rotation.x = -Math.PI / 2;      // 平铺在水面上
+  mesh.position.y = 0.012;
+  mesh.visible = false;
+  mesh.renderOrder = 3;
+  mesh.userData.age = 0;
+  scene.add(mesh);
+  goldRings.push(mesh);
+}
+let goldCursor = 0;
+
+function spawnGoldRipple(x, z) {
+  const r = goldRings[goldCursor];
+  goldCursor = (goldCursor + 1) % GOLD_N;
+  r.position.set(x, 0.012, z);
+  r.userData.age = 0.0001;            // 0 = 空闲
+  r.userData.s0 = 0.30 + Math.random() * 0.18;
+  r.userData.grow = 4.4 + Math.random() * 1.2;
+  r.scale.setScalar(r.userData.s0);
+  r.material.opacity = 1.0;           // 光环只做底衬，主角让给颗粒
+  r.visible = true;
+  spawnRippleGrains(x, z);
+}
+
+function updateGoldRings(dt) {
+  for (const r of goldRings) {
+    if (r.userData.age <= 0) continue;
+    r.userData.age += dt;
+    const a = r.userData.age / 3.0;   // 3.0s 慢慢荡开、慢慢淡掉
+    if (a >= 1) {
+      r.userData.age = 0;
+      r.visible = false;
+      r.material.opacity = 0;
+      continue;
+    }
+    r.scale.setScalar(r.userData.s0 + a * r.userData.grow);
+    r.material.opacity = Math.pow(1 - a, 1.15) * 1.0;
+  }
+}
+
+// --- 涟漪上的玫瑰金颗粒：一圈细碎亮点沿着波纹向外荡开 ---
+const grainTex = makeTexture(64, (ctx, s) => {
+  const c = s / 2;
+  const g = ctx.createRadialGradient(c, c, 0, c, c, c);
+  g.addColorStop(0.00, 'rgba(255,255,255,1)');
+  g.addColorStop(0.13, 'rgba(255,255,255,0.98)');
+  g.addColorStop(0.30, 'rgba(255,255,255,0.48)');
+  g.addColorStop(0.52, 'rgba(255,255,255,0.12)');
+  g.addColorStop(1.00, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, s, s);
+});
+
+const GRAIN_PER = 104;                // 主环双排 72 + 余波 24 + 落水水花 8
+const RIP_MAX = 14;                   // 同时存在的涟漪圈数
+const GRAIN_TOTAL = GRAIN_PER * RIP_MAX;
+const gPos = new Float32Array(GRAIN_TOTAL * 3);
+const gCol = new Float32Array(GRAIN_TOTAL * 3);
+const gSize = new Float32Array(GRAIN_TOTAL);
+const gAlpha = new Float32Array(GRAIN_TOTAL);
+const gBright = new Float32Array(GRAIN_TOTAL);
+const gOx = new Float32Array(GRAIN_TOTAL);
+const gOz = new Float32Array(GRAIN_TOTAL);
+const gAng = new Float32Array(GRAIN_TOTAL);
+const gRad = new Float32Array(GRAIN_TOTAL);
+const gVr = new Float32Array(GRAIN_TOTAL);
+const gVa = new Float32Array(GRAIN_TOTAL);
+const gY = new Float32Array(GRAIN_TOTAL);
+const gVy = new Float32Array(GRAIN_TOTAL);
+const gAge = new Float32Array(GRAIN_TOTAL);
+const gLife = new Float32Array(GRAIN_TOTAL);
+const gTw = new Float32Array(GRAIN_TOTAL);    // 各自闪烁相位
+for (let i = 0; i < GRAIN_TOTAL; i++) gPos[i * 3 + 1] = -400;
+
+const grainGeo = new THREE.BufferGeometry();
+grainGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
+grainGeo.setAttribute('aCol', new THREE.BufferAttribute(gCol, 3));
+grainGeo.setAttribute('aSize', new THREE.BufferAttribute(gSize, 1));
+grainGeo.setAttribute('aAlpha', new THREE.BufferAttribute(gAlpha, 1));
+
+// 逐点控制大小与透明度，才能做出"细碎颗粒"的层次
+const grainMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uMap: { value: grainTex },
+    uScale: { value: 900 }
+  },
+  vertexShader: `
+    attribute vec3 aCol;
+    attribute float aSize;
+    attribute float aAlpha;
+    uniform float uScale;
+    varying vec3 vCol;
+    varying float vA;
+    void main() {
+      vCol = aCol;
+      vA = aAlpha;
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_PointSize = clamp(aSize * uScale / max(-mv.z, 0.01), 1.0, 26.0);
+      gl_Position = projectionMatrix * mv;
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D uMap;
+    varying vec3 vCol;
+    varying float vA;
+    void main() {
+      float m = texture2D(uMap, gl_PointCoord).a;
+      if (m < 0.004) discard;
+      gl_FragColor = vec4(vCol * m * vA, 1.0);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending
+});
+grainMat.uniforms.uScale.value =
+  (window.innerHeight * 0.5) / Math.tan(camera.fov * Math.PI / 360);
+
+const grainPts = new THREE.Points(grainGeo, grainMat);
+grainPts.frustumCulled = false;       // 坐标逐帧改写，包围球不可信
+grainPts.renderOrder = 4;
+scene.add(grainPts);
+let grainCursor = 0;
+
+function spawnRippleGrains(x, z) {
+  const burst = 0.88 + Math.random() * 0.28;
+  const ECHO_FROM = 72, SPLASH_FROM = 96;
+  for (let k = 0; k < GRAIN_PER; k++) {
+    const i = grainCursor;
+    grainCursor = (grainCursor + 1) % GRAIN_TOTAL;
+
+    const splash = k >= SPLASH_FROM;
+    const echo = k >= ECHO_FROM && k < SPLASH_FROM;
+    // 主环分内外两排交错，环带才有厚度，不是一根线
+    const inner = k < ECHO_FROM / 2;
+    const segFrom = splash ? SPLASH_FROM : echo ? ECHO_FROM : (inner ? 0 : ECHO_FROM / 2);
+    const seg = splash ? 8 : echo ? 24 : ECHO_FROM / 2;
+    const a = ((k - segFrom) / seg) * Math.PI * 2 + (Math.random() - 0.5) * 0.07;
+
+    const r0 = splash ? 0.03 + Math.random() * 0.05
+             : echo ? 0.31 + Math.random() * 0.09
+             : inner ? 0.085 + Math.random() * 0.025
+             : 0.155 + Math.random() * 0.030;
+
+    gOx[i] = x;
+    gOz[i] = z;
+    gAng[i] = a;
+    gRad[i] = r0;
+    gVr[i] = (splash ? 1.9 : 1.42 + Math.random() * 0.38) * burst * (1 - r0 * 0.40);
+    gVa[i] = (Math.random() - 0.5) * 0.12;          // 一点点旋，不是死板的正圆
+    gY[i] = splash ? 0.03 + Math.random() * 0.10 : 0.02 + Math.random() * 0.018;
+    gVy[i] = splash ? 0.55 + Math.random() * 0.95
+           : (!echo && Math.random() < 0.14 ? 0.28 + Math.random() * 0.75 : 0);
+    gAge[i] = 0.0001;
+    gLife[i] = splash ? 0.34 + Math.random() * 0.16
+             : (echo ? 1.85 : 2.05) + Math.random() * 0.85;
+    gTw[i] = Math.random() * 6.283;
+
+    const big = !echo && !splash && Math.random() < 0.055;
+    gSize[i] = big ? 0.145 + Math.random() * 0.055
+             : splash ? 0.12 + Math.random() * 0.10
+             : (echo ? 0.05 : 0.060) + Math.random() * 0.055;
+    gBright[i] = splash ? 1.7 + Math.random() * 0.5
+               : (echo ? 0.62 : (inner ? 1.05 : 1.28)) * (big ? 1.35 : 0.86 + Math.random() * 0.24);
+
+    // 玫瑰金：粉调打底，掺一点暖金
+    const h = Math.random();
+    gCol[i * 3] = 1.00 - 0.01 * h;
+    gCol[i * 3 + 1] = 0.445 + 0.290 * h;
+    gCol[i * 3 + 2] = 0.545 + 0.075 * h;
+    gAlpha[i] = 0;
+
+    const i3 = i * 3;
+    gPos[i3] = x + Math.cos(a) * gRad[i];
+    gPos[i3 + 1] = gY[i];
+    gPos[i3 + 2] = z + Math.sin(a) * gRad[i];
+  }
+  grainGeo.attributes.position.needsUpdate = true;
+  grainGeo.attributes.aCol.needsUpdate = true;
+  grainGeo.attributes.aSize.needsUpdate = true;
+}
+
+function updateRippleGrains(dt) {
+  let any = false;
+  for (let i = 0; i < GRAIN_TOTAL; i++) {
+    if (gAge[i] <= 0) continue;
+    gAge[i] += dt;
+    const t = gAge[i] / gLife[i];
+    const i3 = i * 3;
+    if (t >= 1) {
+      gAge[i] = 0;
+      gAlpha[i] = 0;
+      gPos[i3 + 1] = -400;
+      continue;
+    }
+    gRad[i] += gVr[i] * dt * (1 - 0.66 * t);        // 外扩逐渐减速
+    gAng[i] += gVa[i] * dt * (1 - t);
+    if (gVy[i] !== 0) {                             // 水花颗粒：扬起再落回水面
+      gVy[i] -= 6.8 * dt;
+      gY[i] += gVy[i] * dt;
+      if (gY[i] < 0.022) { gY[i] = 0.022; gVy[i] = 0; }
+    }
+    // 起伏跟着波纹走：径向一点正弦抖动，让环带"厚度"有呼吸感
+    const wob = Math.sin(gAng[i] * 3.0 + elapsed * 2.2 + gTw[i]) * 0.018;
+    const bob = 0.010 * Math.sin(elapsed * 2.4 + gTw[i]);
+    const rr = gRad[i] + wob;
+    gPos[i3] = gOx[i] + Math.cos(gAng[i]) * rr;
+    gPos[i3 + 1] = gY[i] + bob;
+    gPos[i3 + 2] = gOz[i] + Math.sin(gAng[i]) * rr;
+
+    const fade = Math.pow(1 - t, 1.35) * Math.min(1, gAge[i] / 0.09);   // 起手快亮，之后慢慢熄
+    const tw = 0.72 + 0.28 * Math.sin(elapsed * 5.2 + gTw[i] * 1.9);
+    gAlpha[i] = fade * tw * gBright[i];
+    any = true;
+  }
+  if (any) {
+    grainGeo.attributes.position.needsUpdate = true;
+    grainGeo.attributes.aAlpha.needsUpdate = true;
+  }
+}
+
+const _miniOrigin = new THREE.Vector3();
+let miniBurst = false;
+
+function burstMiniStars() {
+  starGroup.getWorldPosition(_miniOrigin);
+  const g = MINI_G;
+  for (let i = 0; i < MINI_N; i++) {
+    const i3 = i * 3;
+    const a = Math.random() * Math.PI * 2;
+    const v0y = 0.6 + Math.random() * 3.6;                 // 抛得高一点的多飘一会儿，落水时间错开
+    const h = _miniOrigin.y - 0.1;
+    const tLand = (v0y + Math.sqrt(v0y * v0y + 2 * g * h)) / g;   // 落水所需时间
+    const rLand = 3.6 + Math.random() * 2.6;               // 落点固定在树裙外那一圈水面
+    const sp = rLand / tLand;
+    miniPos[i3] = _miniOrigin.x + (Math.random() - 0.5) * 0.5;
+    miniPos[i3 + 1] = _miniOrigin.y + (Math.random() - 0.3) * 0.6;
+    miniPos[i3 + 2] = _miniOrigin.z + (Math.random() - 0.5) * 0.5;
+    miniVel[i3] = Math.cos(a) * sp;
+    miniVel[i3 + 1] = v0y;
+    miniVel[i3 + 2] = Math.sin(a) * sp;
+    miniLife[i] = 1;
+  }
+  miniStars.visible = true;
+  miniGeo.attributes.position.needsUpdate = true;
+}
+
+function updateMiniStars(dt) {
+  if (!miniStars.visible) return;
+  let alive = 0;
+  for (let i = 0; i < MINI_N; i++) {
+    if (miniLife[i] <= 0) continue;
+    const i3 = i * 3;
+    miniVel[i3 + 1] -= MINI_G * dt;
+    miniPos[i3] += miniVel[i3] * dt;
+    miniPos[i3 + 1] += miniVel[i3 + 1] * dt;
+    miniPos[i3 + 2] += miniVel[i3 + 2] * dt;
+
+    // 触到水面：化成一圈金色涟漪，然后熄灭
+    if (miniPos[i3 + 1] <= 0.10 && miniVel[i3 + 1] < 0) {
+      spawnGoldRipple(miniPos[i3], miniPos[i3 + 2]);
+      miniLife[i] = 0;
+      miniPos[i3 + 1] = -400;
+      miniCol[i3] = miniCol[i3 + 1] = miniCol[i3 + 2] = 0;
+      continue;
+    }
+
+    const tw = 0.7 + 0.3 * Math.sin(elapsed * 6.5 + i * 1.7);
+    miniCol[i3] = 0.95 * tw;
+    miniCol[i3 + 1] = 0.86 * tw;
+    miniCol[i3 + 2] = 0.62 * tw;      // 暖金色，和顶星同色系
+    alive++;
+  }
+  miniGeo.attributes.position.needsUpdate = true;
+  miniGeo.attributes.color.needsUpdate = true;
+  if (alive === 0) miniStars.visible = false;
+}
+
+// === 树上的礼物盒与圣诞袜 ===
+// 实体物件需要少量灯光才有体积感（粒子用自定义着色器，不受影响）
+scene.add(new THREE.AmbientLight(0x24355a, 0.9));
+const warmLight = new THREE.PointLight(0xffca8a, 11, 20, 2);
+warmLight.position.set(1.8, 3.2, 3.0);
+scene.add(warmLight);
+const coolLight = new THREE.PointLight(0x6fa8ff, 7, 22, 2);
+coolLight.position.set(-3.0, 1.8, 1.8);
+scene.add(coolLight);
+
+const goldMat = new THREE.MeshStandardMaterial({
+  color: 0xffcf7a, roughness: 0.28, metalness: 0.75, emissive: 0x6b4a12
+});
+
+function makeGift(size, boxColor, ribbonColor) {
+  const g = new THREE.Group();
+  const h = size * 0.8;
+
+  const boxMat = new THREE.MeshStandardMaterial({
+    color: boxColor, roughness: 0.58, metalness: 0.08,
+    emissive: new THREE.Color(boxColor).multiplyScalar(0.17)
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: ribbonColor, roughness: 0.32, metalness: 0.6,
+    emissive: new THREE.Color(ribbonColor).multiplyScalar(0.18)
+  });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(size, h, size), boxMat);
+  body.position.y = -h / 2;
+  g.add(body);
+
+  const t = size * 0.115;
+  const r1 = new THREE.Mesh(new THREE.BoxGeometry(t, h * 1.01, size * 1.005), ribMat);
+  r1.position.y = -h / 2;
+  g.add(r1);
+  const r2 = new THREE.Mesh(new THREE.BoxGeometry(size * 1.005, h * 1.01, t), ribMat);
+  r2.position.y = -h / 2;
+  g.add(r2);
+
+  // 蝴蝶结
+  for (const sgn of [-1, 1]) {
+    const loop = new THREE.Mesh(new THREE.SphereGeometry(size * 0.17, 12, 10), ribMat);
+    loop.scale.set(1.0, 0.5, 0.6);
+    loop.position.set(sgn * size * 0.13, size * 0.02, 0);
+    loop.rotation.z = sgn * 0.35;
+    g.add(loop);
+  }
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(size * 0.075, 10, 8), ribMat);
+  knot.position.y = size * 0.02;
+  g.add(knot);
+
+  // 挂环
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(size * 0.085, size * 0.018, 6, 18), goldMat);
+  ring.position.y = size * 0.13;
+  ring.rotation.y = Math.PI / 2;
+  g.add(ring);
+
+  return g;
+}
+
+function makeStocking(bodyColor, cuffColor) {
+  const g = new THREE.Group();
+
+  const s = new THREE.Shape();
+  s.moveTo(-0.085, 0.60);
+  s.lineTo(0.105, 0.60);
+  s.lineTo(0.105, 0.17);
+  s.quadraticCurveTo(0.105, 0.03, -0.02, 0.03);
+  s.quadraticCurveTo(-0.22, 0.03, -0.27, 0.13);
+  s.quadraticCurveTo(-0.31, 0.24, -0.17, 0.255);
+  s.lineTo(-0.085, 0.30);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.13, bevelEnabled: true, bevelThickness: 0.016,
+    bevelSize: 0.016, bevelSegments: 2, curveSegments: 16
+  });
+  geo.translate(-0.02, -0.60, -0.065);
+
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: bodyColor, roughness: 0.72, metalness: 0.03,
+    emissive: new THREE.Color(bodyColor).multiplyScalar(0.18)
+  });
+  g.add(new THREE.Mesh(geo, bodyMat));
+
+  // 白色翻边
+  const cuffMat = new THREE.MeshStandardMaterial({
+    color: cuffColor, roughness: 0.9, metalness: 0.02,
+    emissive: new THREE.Color(cuffColor).multiplyScalar(0.1)
+  });
+  const cuff = new THREE.Mesh(new THREE.BoxGeometry(0.225, 0.115, 0.175), cuffMat);
+  cuff.position.set(0.012, -0.03, 0);
+  g.add(cuff);
+
+  // 挂环
+  const loop = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.008, 6, 16), goldMat);
+  loop.position.set(0.012, 0.05, 0);
+  loop.rotation.y = Math.PI / 2;
+  g.add(loop);
+
+  return g;
+}
+
+const ornaments = [];
+function hang(obj, y, ang, scale, delay) {
+  const ay = TREE_BASE + y;
+  const r = Math.max(radiusAt(ay), 0.55) * 1.05;
+  obj.position.set(Math.cos(ang) * r, ay, Math.sin(ang) * r);
+  obj.rotation.y = Math.PI / 2 - ang + (Math.random() - 0.5) * 0.7;  // 略微偏转，露出侧面更有体积
+  obj.rotation.x = 0.04;
+  obj.userData.targetScale = scale;
+  obj.userData.delay = delay;
+  obj.userData.swayPhase = Math.random() * 6.28;
+  obj.scale.setScalar(0.0001);
+  treeGroup.add(obj);
+  ornaments.push(obj);
+}
+
+// 底层：半径大、最显眼
+hang(makeGift(0.62, 0xc8324a, 0xffcf7a), 0.55, 0.45, 1.00, 0.86);   // 玫红金带
+hang(makeGift(0.52, 0x2f8f9d, 0xffd9a0), 0.92, 3.50, 1.00, 0.870);  // 青绿金带
+hang(makeStocking(0xc8324a, 0xf3e7d2), 0.72, 5.25, 1.20, 0.875);    // 红袜白边
+hang(makeGift(0.44, 0xe0a63a, 0xc8324a), 1.35, 1.55, 1.00, 0.882);  // 金盒红带
+// 第二层
+hang(makeGift(0.50, 0x4a5fd0, 0xdfe8f5), 2.30, 2.75, 1.00, 0.90);   // 靛蓝银带
+hang(makeStocking(0x2f7d5c, 0xf3e7d2), 2.55, 0.30, 1.10, 0.910);    // 墨绿袜
+hang(makeGift(0.40, 0xf0f2f6, 0xc8324a), 2.05, 4.95, 1.00, 0.918);  // 白盒红带
+// 第三层
+hang(makeGift(0.44, 0x8a4fd0, 0xffd9a0), 3.85, 3.35, 1.00, 0.94);   // 紫盒金带
+hang(makeStocking(0xb03a4a, 0xf3e7d2), 3.55, 0.95, 1.02, 0.950);    // 酒红袜
+// 第四层
+hang(makeGift(0.36, 0x2f8f9d, 0xdfe8f5), 5.45, 5.15, 1.00, 0.968);  // 青盒银带
+hang(makeGift(0.34, 0xc8324a, 0xffcf7a), 5.70, 1.85, 1.00, 0.976);  // 小玫红盒
+hang(makeStocking(0x2f7d5c, 0xf3e7d2), 5.90, 4.05, 0.95, 0.984);    // 墨绿小袜
+// 顶层
+hang(makeGift(0.30, 0x4a5fd0, 0xffd9a0), 7.05, 2.90, 1.00, 0.994);  // 靛蓝小盒
+
+
+// === 极光 ===
+const auroraSprites = [];
+for (let i = 0; i < 4; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: auroraTex,
+    color: i % 2 === 0 ? 0x3fe0ac : 0x39a8ff,
+    transparent: true, opacity: 0.1,
+    blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  sp.position.set(-80 + i * 54 + Math.random() * 10, 26 + Math.random() * 16, -100 - Math.random() * 30);
+  sp.scale.set(115, 58, 1);
+  sp.userData.baseX = sp.position.x;
+  sp.userData.phase = Math.random() * 6.28;
+  sp.userData.baseOpacity = 0.05 + Math.random() * 0.05;
+  scene.add(sp);
+  auroraSprites.push(sp);
+}
+
+// === 背景星空 ===
+const sky = (() => {
+  const count = 1400;
+  const pos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const u = Math.random() * Math.PI * 2;
+    const v = Math.random() * 0.8 + 0.02;
+    const r = 80 + Math.random() * 70;
+    pos[i * 3] = Math.cos(u) * Math.cos(v * Math.PI * 0.5) * r;
+    pos[i * 3 + 1] = Math.sin(v * Math.PI * 0.5) * r * 0.85 + 6;
+    pos[i * 3 + 2] = Math.sin(u) * Math.cos(v * Math.PI * 0.5) * r;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.PointsMaterial({
+    size: 1.1, map: glowTex, color: 0xdce9ff, transparent: true, opacity: 0.7,
+    depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true
+  });
+  const pts = new THREE.Points(g, m);
+  pts.renderOrder = 0;
+  return pts;
+})();
+scene.add(sky);
+
+// === 地下湖面：两层叠出"水面" ===
+// 底层 = 正常混合的深水色（让脚下真的是一汪水，而不是纯黑地面）
+// 上层 = 加色混合的波光、光池与涟漪环（同心圆落水时同步荡开）
+const LAKE_SIZE = 46;
+const LAKE_RIPPLE_N = 9;
+
+const lakeVert = /* glsl */`
+  varying vec2 vXZ;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vXZ = wp.xz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const LAKE_HASH = /* glsl */`
+  float lakeHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+`;
+
+const lakeBaseMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uTime: { value: 0 },
+    uAppear: { value: 0 },
+    uDeep: { value: new THREE.Color(0x061424) },
+    uTint: { value: new THREE.Color(0x2f7cab) }
+  },
+  vertexShader: lakeVert,
+  fragmentShader: /* glsl */`
+    uniform float uTime;
+    uniform float uAppear;
+    uniform vec3 uDeep;
+    uniform vec3 uTint;
+    varying vec2 vXZ;
+
+    ${LAKE_HASH}
+
+    void main() {
+      vec2 p = vXZ;
+      float r = length(p);
+      if (r > 22.0) discard;
+
+      // 光池比正圆略向观众一侧拉长 —— 像树影压在水面上的一道亮痕
+      float rd = length(vec2(p.x, (p.y - 0.55) * 0.76));
+      float pool = exp(-rd * 0.32);
+      float veil = exp(-r * 0.145);
+
+      // 两层缓慢向外流的同心水波
+      float w1 = sin(r * 5.4 - uTime * 1.05) * 0.5 + 0.5;
+      float w2 = sin(r * 11.0 - uTime * 1.75 + 1.7) * 0.5 + 0.5;
+      float wave = (pow(w1, 6.0) * 0.58 + pow(w2, 10.0) * 0.22) * exp(-r * 0.26);
+
+      // 水面碎光
+      float hs = lakeHash(floor(p * 7.0));
+      float tw = 0.5 + 0.5 * sin(uTime * 1.9 + hs * 42.0);
+      float spark = smoothstep(0.955, 1.0, hs) * tw * exp(-r * 0.24);
+
+      vec3 col = uDeep;
+      col += uTint * (pool * 0.55 + veil * 0.16);
+      col += uTint * wave * 0.30;
+      col += vec3(0.62, 0.84, 1.0) * spark * 0.50;
+
+      float a = clamp(pool * 0.50 + veil * 0.13 + wave * 0.12 + spark * 0.55, 0.0, 0.82);
+      gl_FragColor = vec4(col, a * uAppear);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  side: THREE.DoubleSide
+});
+const lakeBase = new THREE.Mesh(new THREE.PlaneGeometry(LAKE_SIZE, LAKE_SIZE), lakeBaseMat);
+lakeBase.rotation.x = -Math.PI / 2;
+lakeBase.position.y = 0.002;
+lakeBase.renderOrder = -2;      // 先铺水，同心圆与树都叠在它上面
+scene.add(lakeBase);
+
+const lakeRippleSlots = [];
+for (let i = 0; i < LAKE_RIPPLE_N; i++) lakeRippleSlots.push(new THREE.Vector4(0, 0, 0, 0));
+
+const lakeGlowMat = new THREE.ShaderMaterial({
+  uniforms: {
+    uTime: { value: 0 },
+    uAppear: { value: 0 },
+    uRipple: { value: lakeRippleSlots },
+    uCool: { value: new THREE.Color(0x6fc8ff) },
+    uWarm: { value: new THREE.Color(0xffe3b8) }
+  },
+  vertexShader: lakeVert,
+  fragmentShader: /* glsl */`
+    uniform float uTime;
+    uniform float uAppear;
+    uniform vec4 uRipple[${LAKE_RIPPLE_N}];
+    uniform vec3 uCool;
+    uniform vec3 uWarm;
+    varying vec2 vXZ;
+
+    void main() {
+      vec2 p = vXZ;
+      float r = length(p);
+      if (r > 19.0) discard;
+
+      float rd = length(vec2(p.x, (p.y - 0.55) * 0.76));
+      float pool = exp(-rd * 0.33);
+      float core = exp(-rd * 1.05);
+
+      // 细窄的波峰线（指数拉高 → 暗底上的一道道亮纹，而不是大块亮带）
+      float w1 = sin(r * 5.4 - uTime * 1.05);
+      float w2 = sin(r * 11.0 - uTime * 1.75 + 1.7);
+      float crest = pow(max(w1, 0.0), 6.0) * 0.52 + pow(max(w2, 0.0), 11.0) * 0.26;
+      crest *= exp(-r * 0.30);
+
+      float ang = atan(p.y, p.x);
+      float fine = pow(max(sin(ang * 24.0 + r * 3.6 - uTime * 2.0), 0.0), 6.0) * exp(-r * 0.30);
+
+      // 涟漪环：xy = 中心坐标，z = 半径，w = 强度（JS 每帧更新）
+      float rip = 0.0;
+      for (int i = 0; i < ${LAKE_RIPPLE_N}; i++) {
+        vec4 rp = uRipple[i];
+        if (rp.w <= 0.0001) continue;
+        float d = length(p - rp.xy) - rp.z;
+        float ww = 0.06 + rp.z * 0.075;      // 波宽随扩散半径变大
+        rip += exp(-(d * d) / (ww * ww)) * rp.w;
+      }
+      rip *= exp(-r * 0.09);
+
+      float g = (pool * 0.28 + core * 0.10 + crest * 0.30 + fine * 0.09 + rip * 1.30) * 0.80;
+      vec3 col = mix(uCool, uWarm, clamp(pool * 1.35, 0.0, 1.0));
+      col = mix(col, vec3(0.74, 0.91, 1.0), clamp(rip * 2.2, 0.0, 1.0));
+      gl_FragColor = vec4(col * g * uAppear, 1.0);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending,
+  side: THREE.DoubleSide
+});
+const lakeGlow = new THREE.Mesh(new THREE.PlaneGeometry(LAKE_SIZE, LAKE_SIZE), lakeGlowMat);
+lakeGlow.rotation.x = -Math.PI / 2;
+lakeGlow.position.y = 0.006;
+lakeGlow.renderOrder = -1;
+scene.add(lakeGlow);
+
+// === 底部同心圆：改用粒子（与树区分：更冷的冰蓝、贴地缓慢自转、颗粒更细） ===
+const RING_RADII = [1.95, 2.95, 3.95, 4.95, 5.95];
+const RING_DELAY0 = 0.07;
+const RING_DELAY_STEP = 0.155;
+
+const ringPos = [], ringAng = [], ringRad = [], ringSeed = [], ringSize = [], ringDelay = [], ringDim = [];
+for (let i = 0; i < RING_RADII.length; i++) {
+  const rad = RING_RADII[i];
+  const count = Math.round(rad * 440);                 // 按周长分配，各圈疏密一致
+  const delay = RING_DELAY0 + i * RING_DELAY_STEP;     // 内圈先浮现，外圈随树生长扩散
+  const dim = 1.0 - i * 0.12;                          // 外圈淡一些，不抢主体
+  for (let j = 0; j < count; j++) {
+    ringPos.push(0, 0, 0);                             // 位置全在顶点着色器里算
+    ringAng.push(Math.random() * Math.PI * 2);
+    ringRad.push(rad + (Math.random() - 0.5) * 0.075); // 径向抖动 → 粒子带而不是硬线
+    ringSeed.push(Math.random());
+    ringSize.push(0.6 + Math.random() * 0.9);
+    ringDelay.push(delay + Math.random() * 0.04);
+    ringDim.push(dim * (0.7 + Math.random() * 0.4));
+  }
+}
+
+const ringGeo = new THREE.BufferGeometry();
+ringGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ringPos), 3));
+ringGeo.setAttribute('aAngle', new THREE.BufferAttribute(new Float32Array(ringAng), 1));
+ringGeo.setAttribute('aRad', new THREE.BufferAttribute(new Float32Array(ringRad), 1));
+ringGeo.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(ringSeed), 1));
+ringGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(ringSize), 1));
+ringGeo.setAttribute('aDelay', new THREE.BufferAttribute(new Float32Array(ringDelay), 1));
+ringGeo.setAttribute('aDim', new THREE.BufferAttribute(new Float32Array(ringDim), 1));
+
+const ringUniforms = {
+  uTime: { value: 0 },
+  uProgress: { value: 0 },
+  uSize: { value: 19.5 },
+  uPixelRatio: { value: Math.min(devicePixelRatio, 2) },
+  uColor: { value: new THREE.Color(0x54bcff) }
+};
+
+const ringMat = new THREE.ShaderMaterial({
+  uniforms: ringUniforms,
+  vertexShader: /* glsl */`
+    uniform float uTime;
+    uniform float uProgress;
+    uniform float uSize;
+    uniform float uPixelRatio;
+
+    attribute float aAngle;
+    attribute float aRad;
+    attribute float aSeed;
+    attribute float aSize;
+    attribute float aDelay;
+    attribute float aDim;
+
+    varying float vAlpha;
+
+    void main() {
+      // 每圈有自己的出现时刻，跟着树的生长进度由内向外铺开
+      float p = clamp((uProgress - aDelay) / 0.22, 0.0, 1.0);
+      float e = 1.0 - pow(1.0 - p, 3.0);
+
+      // 出现时从内圈荡到最终半径：中途略微外扩再收回，像水面被撑开的一圈波
+      float over = 1.0 + sin(p * 3.14159) * 0.055;
+      float rr = aRad * mix(0.56, 1.0, e) * over;
+
+      // 展开放波：环带不是正圆，沿环有一道行进的波，落定后平息
+      float wob = sin(aAngle * 4.0 - uTime * 2.4 + aRad * 0.9) * (1.0 - 0.72 * e) * 0.085;
+      rr += wob;
+
+      // 缓慢自转，每颗粒子转速略有差异 → 环带像在流动
+      float ang = aAngle + uTime * (0.045 + aSeed * 0.05);
+
+      vec3 pos = vec3(cos(ang) * rr, 0.0, sin(ang) * rr);
+      // 悬在水面上的起伏：展开时是一圈涟漪，落定后只剩轻微飘浮
+      float ripple = sin(aAngle * 3.0 - uTime * 1.8 + aRad * 0.7) * (1.0 - 0.65 * e) * 0.055;
+      pos.y += ripple;
+      pos.y += (0.02 + aSeed * 0.06) * sin(uTime * 1.4 + aSeed * 23.0) * e;
+
+      vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+      gl_Position = projectionMatrix * mvPosition;
+
+      float dist = max(-mvPosition.z, 0.001);
+      gl_PointSize = clamp(aSize * uSize * uPixelRatio / dist, 1.0, 26.0);
+
+      float twinkle = 0.62 + 0.38 * sin(uTime * 1.6 + aSeed * 17.0);
+      // 涟漪最鼓的时候亮一点，平复后回到常态
+      vAlpha = e * twinkle * aDim * (1.0 + 0.45 * (1.0 - e));
+    }
+  `,
+  fragmentShader: /* glsl */`
+    uniform vec3 uColor;
+    uniform float uTime;
+
+    void main() {
+      vec2 c = gl_PointCoord - 0.5;
+      float d = length(c) * 2.0;
+      if (d > 1.0) discard;
+      float a = smoothstep(1.0, 0.0, d);
+      a *= a;
+      gl_FragColor = vec4(uColor, a * 0.92);
+    }
+  `,
+  transparent: true,
+  depthWrite: false,
+  blending: THREE.AdditiveBlending
+});
+
+const rings = new THREE.Points(ringGeo, ringMat);
+rings.frustumCulled = false;   // 坐标全在着色器里算，包围球不可信
+rings.renderOrder = 2;
+scene.add(rings);
+
+// === 湖面涟漪驱动 ===
+// 每圈同心圆"落水"的瞬间，水面上就有一道环从该半径向外扩散
+// 槽位：0~4 同心圆、5 树底呼吸、6~8 开场星的三次砸水
+let RING_T0 = null;
+function updateLakeRipples(t) {
+  if (!RING_T0) {
+    // aDelay 是 progress 值，progress = raw * 1.15，反解回真实时间
+    RING_T0 = RING_RADII.map((_, i) =>
+      GATHER_START + GATHER_DUR * ((RING_DELAY0 + i * RING_DELAY_STEP) / 1.15)
+    );
+  }
+
+  for (let i = 0; i < RING_RADII.length; i++) {
+    const age = (t - RING_T0[i]) / 1.9;
+    const v = lakeRippleSlots[i];
+    if (age <= 0 || age >= 1) { v.set(0, 0, 0, 0); continue; }
+    const g = 1 - Math.pow(1 - age, 2);
+    v.set(
+      0, 0,                                  // 同心圆涟漪以树心为中心
+      RING_RADII[i] * 0.62 + g * 2.35,       // 半径：从环内圈一路荡到环外
+      Math.pow(1 - age, 1.6) * 0.46          // 强度：越远越淡
+    );
+  }
+
+  // 树底常驻的呼吸涟漪，让水面一直在动
+  const b = ((t - 1.0) % 3.4) / 3.4;
+  const vb = lakeRippleSlots[5];
+  if (b < 0 || b >= 1) vb.set(0, 0, 0, 0);
+  else vb.set(0, 0, 0.5 + b * 6.4, Math.pow(1 - b, 1.8) * 0.30);
+
+  // 开场那颗星砸出的水花（每次触水一个，落在它自己的落点上）
+  const bounceStr = [0.62, 0.95];
+  for (let i = 0; i < BOUNCE_HITS.length; i++) {
+    const v = lakeRippleSlots[6 + i];
+    const h = BOUNCE_HITS[i];
+    const age = (t - h.t) / 1.35;
+    if (age <= 0 || age >= 1) { v.set(0, 0, 0, 0); continue; }
+    v.set(
+      h.x, h.z,
+      0.12 + (1 - Math.pow(1 - age, 2)) * 4.0,
+      Math.pow(1 - age, 1.5) * bounceStr[i]
+    );
+  }
+}
+
+
+// === 雪花 ===
+const SNOW_N = 1500;
+const snowPos = new Float32Array(SNOW_N * 3);
+const snowVel = new Float32Array(SNOW_N);
+const snowPhase = new Float32Array(SNOW_N);
+for (let i = 0; i < SNOW_N; i++) {
+  snowPos[i * 3] = (Math.random() - 0.5) * 56;
+  snowPos[i * 3 + 1] = Math.random() * 36;
+  snowPos[i * 3 + 2] = (Math.random() - 0.5) * 48 - 4;
+  snowVel[i] = 0.7 + Math.random() * 2.0;
+  snowPhase[i] = Math.random() * 6.28;
+}
+const snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+const snow = new THREE.Points(snowGeo, new THREE.PointsMaterial({
+  size: 0.2, map: glowTex, color: 0xe8f2ff, transparent: true, opacity: 0.75,
+  depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true
+}));
+snow.renderOrder = 4;
+scene.add(snow);
+
+// === 大片六角雪花 ===
+const flakeTex = makeTexture(256, (ctx, s) => {
+  const c = s / 2;
+  ctx.translate(c, c);
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.shadowColor = 'rgba(170,215,255,0.85)';
+  ctx.shadowBlur = s * 0.05;
+
+  for (let i = 0; i < 6; i++) {
+    const a = (i * Math.PI) / 3;
+    const dx = Math.cos(a), dy = Math.sin(a);
+
+    // 主轴
+    ctx.lineWidth = s * 0.017;
+    ctx.beginPath();
+    ctx.moveTo(dx * s * 0.055, dy * s * 0.055);
+    ctx.lineTo(dx * s * 0.45, dy * s * 0.45);
+    ctx.stroke();
+
+    // 两侧分叉
+    for (let k = 0; k < 2; k++) {
+      const t = 0.17 + k * 0.115;
+      const bx = dx * s * t, by = dy * s * t;
+      const len = s * (0.155 - k * 0.038);
+      for (const sign of [-1, 1]) {
+        const ang = a + sign * 1.02;
+        ctx.lineWidth = s * 0.0125;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(ang) * len, by + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+    }
+
+    // 枝端尖叉
+    const tipX = dx * s * 0.45, tipY = dy * s * 0.45;
+    for (const sign of [-1, 1]) {
+      const ang = a + sign * 0.62;
+      ctx.lineWidth = s * 0.0105;
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(tipX + Math.cos(ang) * s * 0.075, tipY + Math.sin(ang) * s * 0.075);
+      ctx.stroke();
+    }
+  }
+
+  // 中心六边形
+  ctx.lineWidth = s * 0.014;
+  ctx.beginPath();
+  for (let i = 0; i <= 6; i++) {
+    const a = (i * Math.PI) / 3 + Math.PI / 6;
+    const r = s * 0.075;
+    const x = Math.cos(a) * r, y = Math.sin(a) * r;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // 中心柔光
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, s * 0.18);
+  g.addColorStop(0, 'rgba(255,255,255,0.5)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(0, 0, s * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+});
+
+const flakes = [];
+for (let i = 0; i < 20; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: flakeTex, color: 0xd6eaff, transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true
+  }));
+  const sc = 0.8 + Math.random() * 1.15;
+  sp.scale.set(sc, sc, 1);
+  sp.position.set((Math.random() - 0.5) * 26, Math.random() * 22, -7 + Math.random() * 17);
+  sp.material.rotation = Math.random() * Math.PI * 2;
+  sp.userData = {
+    vy: 0.32 + Math.random() * 0.5,
+    rot: (Math.random() - 0.5) * 0.4,
+    sway: 0.4 + Math.random() * 0.9,
+    phase: Math.random() * 6.28,
+    baseX: sp.position.x,
+    op: 0.26 + Math.random() * 0.30
+  };
+  sp.renderOrder = 4;
+  scene.add(sp);
+  flakes.push(sp);
+}
+
+// === 背景烟花 ===
+const fireworks = [];
+const FW_COLORS = [0xffd28a, 0x9fd8ff, 0xffb0c8, 0xbdf7c8, 0xffffff];
+
+function spawnFirework(opt) {
+  const o = opt || {};
+  const n = o.n || 130;
+  const pos = new Float32Array(n * 3);
+  const vel = new Float32Array(n * 3);
+  const ox = o.x !== undefined ? o.x : (Math.random() - 0.5) * 64;
+  const oy = o.y !== undefined ? o.y : 17 + Math.random() * 15;
+  const oz = o.z !== undefined ? o.z : -30 - Math.random() * 26;
+  const spBase = o.speed || 4.5;
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = ox; pos[i * 3 + 1] = oy; pos[i * 3 + 2] = oz;
+    const u = Math.random() * Math.PI * 2;
+    const v = Math.acos(2 * Math.random() - 1);
+    const sp = spBase + Math.random() * spBase * 1.2;
+    vel[i * 3] = Math.sin(v) * Math.cos(u) * sp;
+    vel[i * 3 + 1] = Math.cos(v) * sp;
+    vel[i * 3 + 2] = Math.sin(v) * Math.sin(u) * sp;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.PointsMaterial({
+    size: o.size || 0.55, map: glowTex,
+    color: o.color !== undefined ? o.color : FW_COLORS[(Math.random() * FW_COLORS.length) | 0],
+    transparent: true, opacity: 1, depthWrite: false,
+    blending: THREE.AdditiveBlending, sizeAttenuation: true
+  });
+  const pts = new THREE.Points(g, m);
+  scene.add(pts);
+  fireworks.push({ pts, geo: g, mat: m, vel, life: 0, ttl: o.ttl || 2.9 });
+}
+
+function updateFireworks(dt) {
+  for (let i = fireworks.length - 1; i >= 0; i--) {
+    const f = fireworks[i];
+    f.life += dt;
+    const arr = f.geo.attributes.position.array;
+    for (let k = 0; k < arr.length; k += 3) {
+      f.vel[k + 1] -= 3.4 * dt;
+      arr[k] += f.vel[k] * dt;
+      arr[k + 1] += f.vel[k + 1] * dt;
+      arr[k + 2] += f.vel[k + 2] * dt;
+      f.vel[k] *= 0.985; f.vel[k + 1] *= 0.985; f.vel[k + 2] *= 0.985;
+    }
+    f.geo.attributes.position.needsUpdate = true;
+    f.mat.opacity = Math.max(0, 1 - f.life / f.ttl) ** 1.6;
+    if (f.life > f.ttl) {
+      scene.remove(f.pts);
+      f.geo.dispose(); f.mat.dispose();
+      fireworks.splice(i, 1);
+    }
+  }
+}
+
+// === 环绕光点（自下而上螺旋上升） ===
+const SPIRAL_ANG0 = Math.PI * 0.15;
+const SPIRAL_TURNS = 2.6;
+const SPIRAL_Y0 = 2.00;        // 螺旋起点高度 = 星第二跳落水后弹起的顶点，两边严丝合缝
+const SPIRAL_Y1 = TREE_BASE + H + 0.62;
+const _spA = new THREE.Vector3();
+const _spB = new THREE.Vector3();
+
+function spiralPoint(s, out) {
+  const y = SPIRAL_Y0 + (SPIRAL_Y1 - SPIRAL_Y0) * s;
+  const ang = SPIRAL_ANG0 + s * SPIRAL_TURNS * Math.PI * 2;
+  const r = radiusSmooth(y) * 1.14 + 0.15;
+  return out.set(Math.cos(ang) * r, y, Math.sin(ang) * r);
+}
+
+const TRAIL_N = 180;
+const TRAIL_SPAN = 0.32;
+const trailPos = new Float32Array(TRAIL_N * 3);
+const trailCol = new Float32Array(TRAIL_N * 3);
+const trailGeo = new THREE.BufferGeometry();
+trailGeo.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
+const trail = new THREE.Points(trailGeo, new THREE.PointsMaterial({
+  size: 0.24, map: glowTex, vertexColors: true, transparent: true, opacity: 1.0,
+  depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true
+}));
+trail.renderOrder = 3;
+trail.visible = false;
+trail.frustumCulled = false;   // 逐帧改坐标，包围球不可信
+scene.add(trail);
+
+// === 光点头部：一颗小五角星（复用树顶星的形状） ===
+const HEAD_SCALE = 0.58;   // 星的尺寸（世界单位）
+const headStarMat = new THREE.MeshBasicMaterial({
+  color: 0xfff4d0, transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, side: THREE.DoubleSide
+});
+const headStar = new THREE.Mesh(new THREE.ShapeGeometry(shape, 2), headStarMat);
+headStar.scale.setScalar(HEAD_SCALE);
+headStar.renderOrder = 6;
+
+const headGlowMat = new THREE.SpriteMaterial({
+  map: glowTex, color: 0xffe8b8, transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false
+});
+const headGlow = new THREE.Sprite(headGlowMat);
+headGlow.scale.setScalar(1.8);
+headGlow.renderOrder = 6;
+
+const beamHead = new THREE.Group();
+beamHead.add(headStar, headGlow);
+scene.add(beamHead);
+
+// headMorph: 0 = 五角星，1 = 原来的光点。树一开长它就化回去
+let headMorph = 0;
+const HEAD_POINT_SCALE = 1.95;   // 光点的光晕尺寸（沿用以前那个光点）
+
+function setHeadAlpha(a) {
+  const m = headMorph;
+  const breath = 1 + 0.05 * Math.sin(elapsed * 7.0);
+  headStarMat.opacity = Math.min(1, a * 1.15) * (1 - m);
+  headGlowMat.opacity = a * (0.8 + 0.25 * m);
+  const ss = HEAD_SCALE * (1 - 0.45 * m) * breath;
+  headStar.scale.set(ss, ss, 1);
+  headGlow.scale.setScalar((1.8 + (HEAD_POINT_SCALE - 1.8) * m) * breath);
+}
+
+const beamLight = new THREE.PointLight(0xffd8a0, 0, 11, 2);
+scene.add(beamLight);
+
+let beamAlpha = 0;
+
+// === 开场：星在水面上打水漂 ===
+// 第一下落在一侧的水面，弹起后横着飞向螺旋起点；第二跳落水即起飞，不再原地上下跳
+const DROP_POS = spiralPoint(0, new THREE.Vector3());
+const BOUNCE_T0 = 0.30;        // 开始下落
+const BOUNCE_G = 26;           // 这里的重力（场景单位，比真实大，弹得干脆）
+const REST_Y = 0.62;           // 静止时星心的高度：星的尖刚好碰到水面
+
+// 第一落点：横在树底另一侧的水面上（离螺旋起点约 7 个单位）
+const FIRST_HIT = new THREE.Vector3(
+  Math.cos(SPIRAL_ANG0 + 1.97) * 4.5, 0, Math.sin(SPIRAL_ANG0 + 1.97) * 4.5
+);
+// 从画面左上角斜着落下来
+const DROP_FROM = new THREE.Vector3(FIRST_HIT.x - 4.2, 9.2, FIRST_HIT.z + 3.0);
+const BOUNCE_H1 = 2.35;        // 第一跳弹起的高度（决定了横向跳跃的滞空时间，越高弧线越明显）
+
+// 预生成两段轨迹，并记下每次触水的时刻与落点
+const BOUNCE_SEGS = [];
+const BOUNCE_HITS = [];
+let BOUNCE_END = 0;
+(function buildBounce() {
+  // 0) 自由落体：一路斜着滑向第一落点
+  const vEnd = Math.sqrt(2 * BOUNCE_G * (DROP_FROM.y - REST_Y));
+  const d0 = vEnd / BOUNCE_G;
+  BOUNCE_SEGS.push({
+    t0: BOUNCE_T0, dur: d0, y0: DROP_FROM.y, v0: 0,
+    ax: DROP_FROM.x, az: DROP_FROM.z, bx: FIRST_HIT.x, bz: FIRST_HIT.z,
+    slide: true                       // 水平带一点减速，像被水面吸过去
+  });
+  let t = BOUNCE_T0 + d0;
+  BOUNCE_HITS.push({ t, x: FIRST_HIT.x, z: FIRST_HIT.z });
+
+  // 1) 弹起后横着跳向螺旋起点
+  const v1 = Math.sqrt(2 * BOUNCE_G * BOUNCE_H1);
+  const d1 = (2 * v1) / BOUNCE_G;
+  BOUNCE_SEGS.push({
+    t0: t, dur: d1, y0: REST_Y, v0: v1,
+    ax: FIRST_HIT.x, az: FIRST_HIT.z, bx: DROP_POS.x, bz: DROP_POS.z,
+    slide: false                      // 匀速横移 + 抛物线升降 = 标准水漂
+  });
+  t += d1;
+  BOUNCE_HITS.push({ t, x: DROP_POS.x, z: DROP_POS.z });
+
+  // 2) 第二跳落水后不停顿，原地再弹起来，弹到螺旋起点的高度就交给环绕段
+  const v2 = Math.sqrt(2 * BOUNCE_G * (SPIRAL_Y0 - REST_Y));
+  const d2 = v2 / BOUNCE_G;           // 只取上升段，顶点正好是 SPIRAL_Y0
+  BOUNCE_SEGS.push({
+    t0: t, dur: d2, y0: REST_Y, v0: v2,
+    ax: DROP_POS.x, az: DROP_POS.z, bx: DROP_POS.x, bz: DROP_POS.z,
+    slide: false
+  });
+  t += d2;
+  BOUNCE_END = t;
+})();
+
+function bouncePose(t, out) {
+  if (t <= BOUNCE_T0) return out.copy(DROP_FROM);
+
+  let s = BOUNCE_SEGS[0];
+  for (const seg of BOUNCE_SEGS) {
+    if (t < seg.t0) break;
+    s = seg;
+  }
+  const tau = Math.min(t - s.t0, s.dur);
+  const k = s.dur > 0 ? tau / s.dur : 1;
+  const hk = s.slide ? 1 - Math.pow(1 - k, 3) : k;
+
+  out.x = s.ax + (s.bx - s.ax) * hk;
+  out.z = s.az + (s.bz - s.az) * hk;
+  out.y = Math.max(REST_Y, s.y0 + s.v0 * tau - 0.5 * BOUNCE_G * tau * tau);
+  return out;
+}
+
+// 触水时炸开的水花
+const splashMat = new THREE.SpriteMaterial({
+  map: glowTex, color: 0xe6f4ff, transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false
+});
+const splash = new THREE.Sprite(splashMat);
+splash.position.set(FIRST_HIT.x, 0.1, FIRST_HIT.z);
+splash.renderOrder = 5;
+scene.add(splash);
+
+function updateSplash(t) {
+  let a = -1, hit = null;
+  for (const h of BOUNCE_HITS) {
+    const age = (t - h.t) / 0.52;
+    if (age >= 0 && age < 1 && (a < 0 || age < a)) { a = age; hit = h; }
+  }
+  if (a < 0) { splashMat.opacity = 0; return; }
+  splash.position.set(hit.x, 0.1, hit.z);    // 落在哪一点就在哪一点炸开
+  // 第二跳是接起飞的那一下，水花更亮
+  const gain = BOUNCE_HITS.indexOf(hit) === BOUNCE_HITS.length - 1 ? 0.92 : 0.62;
+  splashMat.opacity = Math.pow(1 - a, 2.2) * gain;
+  splash.scale.setScalar(0.9 + a * 5.4);
+}
+
+// 弹跳 / 待机阶段：位置、亮度、水花、照明
+function updateDropStar(t) {
+  bouncePose(t, _spA);
+  beamHead.position.copy(_spA);
+  beamLight.position.copy(_spA);
+
+  const fadeIn = Math.min(Math.max((t - BOUNCE_T0) / 0.32, 0), 1);
+  setHeadAlpha(fadeIn * 0.95);
+  beamLight.intensity = 13 * fadeIn;
+
+  // 呼吸感与尺寸由 setHeadAlpha 统一处理（含五角星 → 光点的形变）
+
+  // 跳跃时也拖一条尾迹：沿时间回溯采样轨迹，不需要累积缓冲
+  const show = t > BOUNCE_T0 + 0.12 && fadeIn > 0.05;
+  trail.visible = show;
+  if (show) {
+    for (let i = 0; i < TRAIL_N; i++) {
+      const f = Math.pow(1 - i / TRAIL_N, 1.2);
+      const tt = t - (i / TRAIL_N) * 0.42;
+      bouncePose(Math.max(tt, BOUNCE_T0), _spB);
+      trailPos[i * 3] = _spB.x;
+      trailPos[i * 3 + 1] = _spB.y;
+      trailPos[i * 3 + 2] = _spB.z;
+      const a = (tt <= BOUNCE_T0 ? 0 : f * 0.95) * fadeIn;
+      trailCol[i * 3] = 1.00 * a;
+      trailCol[i * 3 + 1] = 0.88 * a;
+      trailCol[i * 3 + 2] = 0.66 * a;
+    }
+    trailGeo.attributes.position.needsUpdate = true;
+    trailGeo.attributes.color.needsUpdate = true;
+  }
+
+  updateSplash(t);
+}
+
+function updateBeam(s, alpha) {
+  spiralPoint(s, _spA);
+  beamHead.position.copy(_spA);
+  beamLight.position.copy(_spA);
+  setHeadAlpha(alpha);
+  beamLight.intensity = 16 * alpha;
+  splashMat.opacity = 0;
+
+  const show = alpha > 0.01 && s > 0.004;
+  trail.visible = show;
+  if (!show) return;
+
+  for (let i = 0; i < TRAIL_N; i++) {
+    const f = Math.pow(1 - i / TRAIL_N, 1.25);
+    const si = s - (i / TRAIL_N) * TRAIL_SPAN;
+    spiralPoint(Math.max(si, 0), _spA);
+    trailPos[i * 3] = _spA.x;
+    trailPos[i * 3 + 1] = _spA.y;
+    trailPos[i * 3 + 2] = _spA.z;
+    const a = si < 0 ? 0 : Math.min(1.6, f * 1.35) * alpha;
+    trailCol[i * 3] = 1.00 * a;
+    trailCol[i * 3 + 1] = 0.88 * a;
+    trailCol[i * 3 + 2] = 0.66 * a;
+  }
+  trailGeo.attributes.position.needsUpdate = true;
+  trailGeo.attributes.color.needsUpdate = true;
+}
+
+// === 左侧代码流（2D 叠加层，与树生成同步） ===
+const codeCanvas = document.getElementById('codeRain');
+const cctx = codeCanvas.getContext('2d');
+const CODE_FONT = '500 12px ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+const CODE_LINE_H = 17.5;
+
+const CC = {
+  com: '#86aecb',   // 注释：最弱
+  kw:  '#ffe2b4',   // 关键字：暖金
+  fn:  '#c4f4ff',   // 函数：冰青
+  num: '#dcecff',
+  id:  '#ffffff',
+  op:  '#b8d0ea',
+  str: '#dcfae6'
+};
+
+// 每行是若干 [文本, 颜色] 段，短行错落，像一段真的构建脚本
+const CODE_POOL = [
+  [['// build particle tree', CC.com]],
+  [['const ', CC.kw], ['TREE', CC.id], [' = { ', CC.op], ['H', CC.id], [': ', CC.op], ['8.6', CC.num], [', ', CC.op], ['R', CC.id], [': ', CC.op], ['3.72', CC.num], [' };', CC.op]],
+  [['const ', CC.kw], ['TIERS', CC.id], [' = ', CC.op], ['5', CC.num], [';', CC.op]],
+  [['// sample shell per tier', CC.com]],
+  [['for ', CC.kw], ['(', CC.op], ['let i = 0; i < 12200; i++', CC.id], [') {', CC.op]],
+  [['  ', CC.op], ['const ', CC.kw], ['y = base + H * Math.random', CC.id], ['();', CC.op]],
+  [['  ', CC.op], ['const ', CC.kw], ['r = radiusAt(y) * shell;', CC.id]],
+  [['  ', CC.op], ['tree', CC.fn], ['.add(x, y, z, c, s);', CC.op]],
+  [['}', CC.op]],
+  [['// tier envelope · soft step', CC.com]],
+  [['const ', CC.kw], ['sag', CC.id], [' = ', CC.op], ['TIER_H * 0.08', CC.num], [';', CC.op]],
+  [['const ', CC.kw], ['env', CC.id], [' = ', CC.op], ['R * (1 - dy / H)', CC.id], [';', CC.op]],
+  [['float p = clamp((uProg - d) / 0.2, 0., 1.);', CC.id]],
+  [['vec3 pos = mix(aStart, aTarget, e);', CC.id]],
+  [['vec3 n = normalize(pos - center);', CC.id]],
+  [['float glow = pow(1. - dot(n, v), 2.);', CC.id]],
+  [['gl_PointSize = aSize * uSize / dist;', CC.id]],
+  [['gl_FragColor = vec4(vColor, a * vAlpha);', CC.id]],
+  [['// spiral light ribbon · 7 turns', CC.com]],
+  [['for ', CC.kw], ['(', CC.op], ['let g = 0; g < 7; g++', CC.id], [') {', CC.op]],
+  [['  ', CC.op], ['const ', CC.kw], ['ang = off + t * PI * 4.7;', CC.id]],
+  [['}', CC.op]],
+  [['const ', CC.kw], ['trail', CC.id], [' = ', CC.op], ['sampleTrail(s - 0.02)', CC.fn], [';', CC.op]],
+  [['// golden trunk · dense column', CC.com]],
+  [['const ', CC.kw], ['fade = pow(1. - t, 2.15);', CC.id]],
+  [['if ', CC.kw], ['(fade < 0.004) ', CC.op], ['continue', CC.kw], [';', CC.op]],
+  [['// lake · ripple slots vec4(x,z,r,a)', CC.com]],
+  [['for ', CC.kw], ['(', CC.op], ['let k = 0; k < 9; k++', CC.id], [') {', CC.op]],
+  [['  ', CC.op], ['ripple', CC.fn], ['[k].y *= 0.94;', CC.op]],
+  [['}', CC.op]],
+  [['// opening bounce', CC.com]],
+  [['const ', CC.kw], ['y = y0 + v0 * t - 0.5 * g * t * t;', CC.id]],
+  [['const ', CC.kw], ['hit', CC.id], [' = ', CC.op], ['FIRST_HIT', CC.id], [';', CC.op]],
+  [['splash', CC.fn], ['.scale.setScalar(0.9 + a * 5.4);', CC.op]],
+  [['// star head · billboard', CC.com]],
+  [['head', CC.fn], ['.quaternion.copy(camera.quaternion);', CC.op]],
+  [['// ornaments · 13 gifts + socks', CC.com]],
+  [['ornament', CC.fn], ['.scale.setScalar(over);', CC.op]],
+  [['box', CC.fn], ['.position.set(cos * r, y, sin * r);', CC.op]],
+  [['// snow drift', CC.com]],
+  [['flake', CC.fn], ['.position.y -= vy * dt;', CC.op]],
+  [['flake', CC.fn], ['.rotation += rot * dt;', CC.op]],
+  [['// beam follows the spiral', CC.com]],
+  [['camera', CC.fn], ['.position.lerp(HERO, k);', CC.op]],
+  [['vec3 star = normalize(cross(u, v));', CC.id]],
+  [['// bloom pass · threshold 0.30', CC.com]],
+  [['renderer', CC.fn], ['.toneMapping = ACESFilmic;', CC.op]],
+  [['composer', CC.fn], ['.addPass(bloomPass);', CC.op]],
+  [['composer', CC.fn], ['.render();', CC.op]],
+  [['// frame budget · 16.6 ms', CC.com]],
+  [['requestAnimationFrame', CC.fn], ['(animate);', CC.op]],
+  [['// tree assembled · 100%', CC.com]]
+];
+const CODE_POOL_LEN = CODE_POOL.length;
+
+let codeW = 1, codeH = 1;
+let codeMaskV = null, codeMaskH = null;
+let codeScroll = 0;
+let codeBase = 0;
+let codeOpacity = -1;
+
+function sizeCodeCanvas() {
+  const rect = codeCanvas.getBoundingClientRect();
+  const dpr = Math.min(devicePixelRatio, 2);
+  codeW = Math.max(1, Math.round(rect.width));
+  codeH = Math.max(1, Math.round(rect.height));
+  codeCanvas.width = Math.round(codeW * dpr);
+  codeCanvas.height = Math.round(codeH * dpr);
+  cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cctx.font = CODE_FONT;
+  cctx.textBaseline = 'top';
+
+  // 上下渐隐
+  codeMaskV = cctx.createLinearGradient(0, 0, 0, codeH);
+  codeMaskV.addColorStop(0.00, 'rgba(0,0,0,0)');
+  codeMaskV.addColorStop(0.13, 'rgba(0,0,0,1)');
+  codeMaskV.addColorStop(0.86, 'rgba(0,0,0,1)');
+  codeMaskV.addColorStop(1.00, 'rgba(0,0,0,0)');
+  // 右侧渐隐，避免硬边切在画面里
+  codeMaskH = cctx.createLinearGradient(0, 0, codeW, 0);
+  codeMaskH.addColorStop(0.00, 'rgba(0,0,0,1)');
+  codeMaskH.addColorStop(0.62, 'rgba(0,0,0,0.92)');
+  codeMaskH.addColorStop(1.00, 'rgba(0,0,0,0)');
+}
+
+function drawCodeLine(line, x0, y0) {
+  let offs = line._offs;
+  if (!offs) {
+    offs = [];
+    let x = 0;
+    for (const s of line) {
+      offs.push(x);
+      x += cctx.measureText(s[0]).width;
+    }
+    line._offs = offs;
+  }
+  for (let i = 0; i < line.length; i++) {
+    cctx.fillStyle = line[i][1];
+    cctx.fillText(line[i][0], x0 + offs[i], y0);
+  }
+}
+
+function updateCodeRain(dt, fade) {
+  // 只在有明显变化时写样式，避免每帧触发重算
+  const q = Math.round(fade * 200) / 200;
+  if (q !== codeOpacity) {
+    codeOpacity = q;
+    codeCanvas.style.opacity = String(q);
+  }
+  if (fade <= 0.004) return;
+
+  // 累计滚动；每满一行就让基线前进一格 → 新行从底部推入
+  codeScroll += (58 + 30 * treeProgress) * dt;
+  while (codeScroll >= CODE_LINE_H) {
+    codeScroll -= CODE_LINE_H;
+    codeBase = (codeBase + 1) % CODE_POOL_LEN;
+  }
+
+  const shift = codeScroll;
+  cctx.clearRect(0, 0, codeW, codeH);
+
+  for (let i = 0; i < 48; i++) {
+    const y = codeH - shift - i * CODE_LINE_H;
+    if (y < -CODE_LINE_H) break;
+    if (y > codeH) continue;
+    drawCodeLine(CODE_POOL[((codeBase - i) % CODE_POOL_LEN + CODE_POOL_LEN) % CODE_POOL_LEN], 0, y);
+  }
+
+  // 纵横两向渐隐取交集
+  cctx.globalCompositeOperation = 'destination-in';
+  cctx.fillStyle = codeMaskV;
+  cctx.fillRect(0, 0, codeW, codeH);
+  cctx.fillStyle = codeMaskH;
+  cctx.fillRect(0, 0, codeW, codeH);
+  cctx.globalCompositeOperation = 'source-over';
+}
+
+sizeCodeCanvas();
+
+// === 时间轴 ===
+const INTRO_CAM_DUR = 1.38;               // 开场推镜：第二落水之前就位
+const GATHER_START = 1.34;                // 星快落定时树已经开始抽枝，第二跳落水正好接上
+const CAM_START = new THREE.Vector3(0, 9.6, 22);
+const CAM_END = new THREE.Vector3(0, 4.15, 15.0);
+
+const FOLLOW_START = BOUNCE_END;          // 弹到顶点的那一帧就交给环绕段，零间隔衔接
+const SPIRAL_DUR = 6.75;                  // 与 GATHER 同步收束于同一刻
+const FINALE_START = FOLLOW_START + SPIRAL_DUR;
+const HEAD_MORPH_T0 = BOUNCE_HITS[1].t;   // 第二跳落水：从这一刻起五角星开始化回光点
+const HEAD_MORPH_T1 = BOUNCE_END;         // 弹到螺旋起点时已完全是光点，无缝接环绕
+const STAR_LIGHT_T = FINALE_START;        // 光点抵达树顶 → 点亮顶星 + 光芒四射
+const GATHER_DUR = FINALE_START - GATHER_START;   // 树与光点同刻收束
+const FINALE_DUR = 3.4;                   // 拉镜时长
+const HERO_POS = new THREE.Vector3(0, 6.05, 16.4);   // 定格机位推近
+const ARC_LIFT = 5.0;       // 拉镜中途的额外抬升，避免镜头贴着树顶掠过
+const HERO_LOOK = new THREE.Vector3(0, 4.5, 0);
+
+let spiralS = 0;
+let spiralEased = 0;    // 光点用的进度（起步带速度），镜头跟着它走才不会脱节
+let treeProgress = 0;   // 供镜头读取的树生长进度（animate 内同步写入）
+let finaleCount = 0;
+let finaleTimer = 0;
+
+const _camA = new THREE.Vector3();
+const _camB = new THREE.Vector3();
+const _lookTmp = new THREE.Vector3();
+
+function followCamPos(s, out) {
+  const y = SPIRAL_Y0 + (SPIRAL_Y1 - SPIRAL_Y0) * s;
+  const ang = SPIRAL_ANG0 + s * SPIRAL_TURNS * Math.PI * 2 * 0.74 - 0.9;
+  const r = 17.6 - 3.4 * s;
+  const camY = 1.95 + y * 0.5;
+  return out.set(Math.cos(ang) * r, camY, Math.sin(ang) * r);
+}
+
+function followCamLook(s, out, prog) {
+  const y = SPIRAL_Y0 + (SPIRAL_Y1 - SPIRAL_Y0) * s;
+  spiralPoint(s, _spB);
+  // 视线不必一直贴着光点：跟着树的当前高度走，构图更稳
+  const treeTop = TREE_BASE + H * Math.min(prog || 0, 1);
+  const lookY = Math.max(y * 0.62 + 0.8, treeTop * 0.58 + 0.9);
+  return out.set(0, lookY, 0).lerp(_spB, 0.24);
+}
+
+function updateCamera(t) {
+  if (controls.enabled) return;   // 运镜结束后交还给用户，不再覆盖相机
+
+  if (t < FOLLOW_START) {
+    const k = easeInOut(Math.min(t / INTRO_CAM_DUR, 1));
+    camera.position.lerpVectors(CAM_START, CAM_END, k);
+    // 视线跟着星走：它落得越低，镜头就越往下压着看水面上的水花
+    // 用 FOLLOW_START 作分母，起飞那一刻正好回到 (0,4.2,0)，和后面的跟拍机位无缝对接
+    const dn = Math.min(t / FOLLOW_START, 1);
+    const dip = Math.sin(Math.PI * Math.pow(dn, 0.78));
+    camera.lookAt(
+      beamHead.position.x * 0.55 * dip,
+      4.2 - 2.85 * dip,
+      beamHead.position.z * 0.55 * dip
+    );
+    return;
+  }
+
+  if (t < FINALE_START) {
+    followCamPos(spiralEased, _camA);
+    followCamLook(spiralEased, _camB, treeProgress);
+    const blend = easeInOut(Math.min((t - FOLLOW_START) / 1.7, 1));
+    camera.position.copy(CAM_END).lerp(_camA, blend);
+    _lookTmp.set(0, 4.2, 0).lerp(_camB, blend);
+    camera.lookAt(_lookTmp);
+    return;
+  }
+
+  followCamPos(1, _camA);
+  followCamLook(1, _camB, 1);
+  const k = easeInOut(Math.min((t - FINALE_START) / FINALE_DUR, 1));
+  // 极坐标插值拉镜：半径从跟拍位一路放大到全景位，高度中途抬升
+  // （写成直线会从树后穿到树前，直接钻进树身里）
+  const r0 = Math.hypot(_camA.x, _camA.z);
+  const a0 = Math.atan2(_camA.z, _camA.x);
+  const r1 = Math.hypot(HERO_POS.x, HERO_POS.z);
+  const a1 = Math.atan2(HERO_POS.z, HERO_POS.x);
+  let da = a1 - a0;
+  while (da < 0) da += Math.PI * 2;
+  const rr = r0 + (r1 - r0) * k;
+  const aa = a0 + da * k;
+  camera.position.set(
+    Math.cos(aa) * rr,
+    _camA.y + (HERO_POS.y - _camA.y) * k + Math.sin(Math.PI * k) * ARC_LIFT,
+    Math.sin(aa) * rr
+  );
+  _lookTmp.copy(_camB).lerp(HERO_LOOK, k);
+  camera.lookAt(_lookTmp);
+
+  if (k >= 1 && !controls.enabled) {
+    controls.target.copy(HERO_LOOK);
+    controls.enabled = true;
+    controls.update();
+  }
+}
+const clock = new THREE.Clock();      // 仅测量帧间隔
+const timeline = new THREE.Clock();   // 仅测量总时长（真实时间）
+clock.getDelta();
+let elapsed = 0;
+let titleShown = false;
+let hintShown = false;
+let nextFirework = 5.0;
+
+function easeInOut(x) {
+  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+}
+
+// === 动画循环 ===
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  elapsed = timeline.getElapsedTime();
+
+  // 1) 粒子自下而上落位
+  const raw = Math.min(Math.max((elapsed - GATHER_START) / GATHER_DUR, 0), 1);
+  const progress = raw * 1.15;
+  for (const m of treeMats) {
+    m.uniforms.uTime.value = elapsed;
+    m.uniforms.uProgress.value = progress;
+  }
+
+  // 底部同心圆跟随同一进度
+  ringUniforms.uTime.value = elapsed;
+  ringUniforms.uProgress.value = progress;
+
+  // 湖面：随时间起波，涟漪跟着同心圆落水
+  const lakeAppear = Math.min(Math.max((elapsed - 0.05) / 1.15, 0), 1);
+  lakeBaseMat.uniforms.uTime.value = elapsed;
+  lakeBaseMat.uniforms.uAppear.value = lakeAppear;
+  lakeGlowMat.uniforms.uTime.value = elapsed;
+  lakeGlowMat.uniforms.uAppear.value = 0.35 + 0.65 * lakeAppear;
+  updateLakeRipples(elapsed);
+
+  // 2) 星星登场：光点飞到顶上，星先"出现"，停一拍再点亮
+  const litAge = elapsed - STAR_LIGHT_T;
+  const litRaw = Math.min(Math.max(litAge / 0.18, 0), 1);
+  const litK = 1 - Math.pow(1 - litRaw, 3);
+  const pulse = 0.85 + 0.15 * Math.sin(elapsed * 2.4);
+  // fl = 点亮那一刻起算的年龄（比星出现晚 0.26s，先看到星，再亮）
+  const fl = litAge - 0.26;
+  const burst = fl <= 0 ? 0 : Math.min(1, fl / 0.08) * Math.exp(-fl * 4.2);
+  starGroup.scale.setScalar(0.001 + litK * (1 + 0.06 * Math.sin(elapsed * 3.1) + 0.22 * burst));
+  for (const m of starMats) m.opacity = Math.min(1, litK * pulse * (1 + 0.4 * burst));
+
+  // 点亮冲击波：一团光向外扩散后消散
+  const fk = Math.min(Math.max(fl / 0.52, 0), 1);
+  litFlash.scale.setScalar(2.2 + fk * 8.6);
+  litFlash.material.opacity = fl <= 0 ? 0 : Math.pow(1 - fk, 1.8) * 0.55;
+  starLight.intensity = 65 * burst + 5 * litK;
+
+  // 光芒四射：平时是柔和的十字光，点亮瞬间炸开再收回
+  rays.forEach((sp, i) => {
+    const base = i % 2 === 0 ? 6.2 : 4.2;
+    sp.material.rotation = (i * Math.PI) / 4 + elapsed * (i % 2 === 0 ? 0.07 : -0.11);
+    sp.scale.x = base * (0.5 + 0.5 * litK + 1.7 * burst) * (0.9 + 0.1 * Math.sin(elapsed * 1.7 + i));
+    sp.scale.y = 0.15 * (1 + 1.7 * burst);
+    sp.material.opacity = Math.min(1, litK * (0.34 + 1.0 * burst));
+  });
+  haze.material.opacity = 0.10 + 0.06 * litK + 0.02 * Math.sin(elapsed * 1.3);
+
+  // 2a) 点亮的一瞬炸出一群小星星（只放一次）：慢慢飘落，落到水面化成金色涟漪
+  if (!miniBurst && fl > 0.03) { miniBurst = true; burstMiniStars(); }
+  updateMiniStars(dt);
+  updateGoldRings(dt);
+  updateRippleGrains(dt);
+
+  // 2b) 礼物与圣诞袜：树长满后逐个弹入，挂在树上轻轻摆动
+  for (const o of ornaments) {
+    const k = Math.min(Math.max((progress - o.userData.delay) / 0.09, 0), 1);
+    const e = 1 - Math.pow(1 - k, 3);
+    const over = e * (1 + 0.32 * Math.sin(k * Math.PI));
+    o.visible = k > 0.001;
+    o.scale.setScalar(Math.max(0.0001, o.userData.targetScale * over));
+    o.rotation.z = Math.sin(elapsed * 1.1 + o.userData.swayPhase) * 0.045 * k;
+  }
+
+  // 3) 树体自转与起伏
+  treeGroup.rotation.y += dt * 0.17;
+  treeGroup.position.y = Math.sin(elapsed * 0.55) * 0.06;
+
+  // 4) 镜头：推进 → 跟随光点 → 拉开大全景
+  spiralS = Math.min(Math.max((elapsed - FOLLOW_START) / SPIRAL_DUR, 0), 1);
+  // 起步就带着弹起后剩下的速度（q'(0)=EASE_A），再滑回接近匀速：
+  // 用 easeInOut 的话开头导数为 0，星会在起点"赖"半秒，看起来就是停顿
+  const EASE_A = 0.55;
+  const sEase = spiralS * (EASE_A + (1 - EASE_A) * spiralS);
+  spiralEased = sEase;
+
+  // 树开始生长后，下落的五角星在第二落水→起飞这段化成原来的光点
+  const hm = Math.min(Math.max((elapsed - HEAD_MORPH_T0) / (HEAD_MORPH_T1 - HEAD_MORPH_T0), 0), 1);
+  headMorph = hm * hm * (3 - 2 * hm);
+
+  if (elapsed < FOLLOW_START) {
+    // 开场：星在水面上弹，还没起飞
+    updateDropStar(elapsed);
+    beamAlpha = 0;
+  } else {
+    // 起飞时从待机亮度接着走，避免突然一暗
+    if (elapsed < FINALE_START) beamAlpha = Math.min(1, 0.95 + ((elapsed - FOLLOW_START) / 0.8) * 0.05);
+    else beamAlpha = Math.max(0, beamAlpha - dt * 0.9);
+    updateBeam(sEase, beamAlpha);
+  }
+
+  treeProgress = Math.min(progress, 1);
+  updateCamera(elapsed);
+  if (controls.enabled) controls.update();
+  beamHead.quaternion.copy(camera.quaternion);   // 五角星始终正对镜头
+
+  // 5) 雪花
+  const sp = snowGeo.attributes.position.array;
+  for (let i = 0; i < SNOW_N; i++) {
+    const i3 = i * 3;
+    sp[i3 + 1] -= snowVel[i] * dt;
+    sp[i3] += Math.sin(elapsed * 0.6 + snowPhase[i]) * 0.35 * dt;
+    if (sp[i3 + 1] < -0.5) {
+      sp[i3 + 1] = 34 + Math.random() * 6;
+      sp[i3] = (Math.random() - 0.5) * 56;
+      sp[i3 + 2] = (Math.random() - 0.5) * 48 - 4;
+    }
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+
+  // 5b) 大片六角雪花飘落
+  const flakeFade = Math.min(Math.max((elapsed - 1.6) / 3.2, 0), 1);
+  for (const f of flakes) {
+    const u = f.userData;
+    f.position.y -= u.vy * dt;
+    f.position.x = u.baseX + Math.sin(elapsed * 0.42 + u.phase) * u.sway;
+    f.material.rotation += u.rot * dt;
+    if (f.position.y < -2.2) {
+      f.position.y = 20 + Math.random() * 5;
+      u.baseX = (Math.random() - 0.5) * 26;
+      f.position.z = -7 + Math.random() * 17;
+    }
+    const bloom = 0.85 + 0.15 * Math.sin(elapsed * 1.2 + u.phase);
+    // 太贴近镜头的雪花淡出，避免糊住画面
+    const dcam = camera.position.distanceTo(f.position);
+    const near = Math.min(1, Math.max(0, (dcam - 4.5) / 5));
+    f.material.opacity = u.op * flakeFade * bloom * near;
+  }
+
+  // 6) 极光漂移
+  for (const a of auroraSprites) {
+    a.position.x = a.userData.baseX + Math.sin(elapsed * 0.07 + a.userData.phase) * 10;
+    a.material.opacity = a.userData.baseOpacity * (0.8 + 0.3 * Math.sin(elapsed * 0.4 + a.userData.phase));
+  }
+
+  // 7) 星空缓慢旋转
+  sky.rotation.y = elapsed * 0.006;
+
+  // 8) 烟花：结尾齐放
+  if (elapsed > FINALE_START + 0.15 && finaleCount < 11) {
+    finaleTimer -= dt;
+    if (finaleTimer <= 0) {
+      finaleTimer = 0.28 + Math.random() * 0.42;
+      finaleCount++;
+      spawnFirework({
+        n: 170,
+        x: (Math.random() - 0.5) * 34,
+        y: 9.5 + Math.random() * 6.5,
+        z: -8 - Math.random() * 18,
+        speed: 5.2,
+        size: 0.42,
+        ttl: 3.4
+      });
+    }
+  }
+  if (elapsed > nextFirework) {
+    spawnFirework();
+    nextFirework = elapsed + 1.9 + Math.random() * 2.4;
+  }
+  updateFireworks(dt);
+
+  // 8b) 左侧代码流：树开始抽枝时浮出，树成形后退出
+  const codeIn = Math.min(Math.max((elapsed - 0.35) / 1.4, 0), 1);
+  updateCodeRain(dt, codeIn * 0.95);   // 全程常驻，不再随镜头退场
+
+  // 9) 文案
+  if (!titleShown && elapsed > FINALE_START + 0.9) {
+    titleShown = true;
+    const el = document.getElementById('title');
+    el.style.opacity = '1';
+    el.style.transform = 'translateY(0)';
+  }
+  if (!hintShown && elapsed > FINALE_START + 2.4) {
+    hintShown = true;
+    document.getElementById('hint').style.opacity = '1';
+  }
+
+  composer.render();
+}
+
+// === 自适应 ===
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+  const pr = Math.min(devicePixelRatio, 2);
+  treeMats.forEach(m => { m.uniforms.uPixelRatio.value = pr; });
+  ringUniforms.uPixelRatio.value = pr;
+  sizeCodeCanvas();
+});
+
+// === 重播 ===
+function replay() {
+  clock.getDelta();
+  timeline.start();
+  elapsed = 0;
+  spiralS = 0;
+  spiralEased = 0;
+  beamAlpha = 0;
+  finaleCount = 0;
+  finaleTimer = 0;
+  controls.enabled = false;
+  trail.visible = false;
+  headMorph = 0;
+  setHeadAlpha(0);
+  starLight.intensity = 0;
+  litFlash.material.opacity = 0;
+  starGroup.scale.setScalar(0.001);
+  for (const m of starMats) m.opacity = 0;
+  // 小星星与金色涟漪复位
+  miniBurst = false;
+  miniStars.visible = false;
+  miniLife.fill(0);
+  miniCol.fill(0);
+  miniGeo.attributes.color.needsUpdate = true;
+  for (const r of goldRings) { r.userData.age = 0; r.visible = false; r.material.opacity = 0; }
+  splashMat.opacity = 0;
+  beamLight.intensity = 0;
+  titleShown = false;
+  hintShown = false;
+  nextFirework = 5.0;
+  codeScroll = 0;
+  codeBase = 0;
+  codeOpacity = -1;
+  codeCanvas.style.opacity = '0';
+  cctx.clearRect(0, 0, codeW, codeH);
+  const el = document.getElementById('title');
+  el.style.opacity = '0';
+  el.style.transform = 'translateY(10px)';
+  document.getElementById('hint').style.opacity = '0';
+  camera.position.copy(CAM_START);
+}
+addEventListener('keydown', (e) => {
+  if (e.key === 'r' || e.key === 'R') replay();
+});
+
+animate();
+</script>
+</body>
+</html>
