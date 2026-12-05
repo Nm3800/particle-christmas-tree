@@ -2,11 +2,11 @@
 
 一棵由光粒组成的 3D 圣诞树。等开场动画结束后，可以旋转视角、拆开礼物和把自己的照片挂到树上。
 
-**[在线体验](https://nm3800.github.io/particle-christmas-tree/)** · **[下载离线 HTML](https://raw.githubusercontent.com/Nm3800/particle-christmas-tree/main/index.html)**（约 32 MiB）
+**[在线体验](https://nm3800.github.io/particle-christmas-tree/)**
 
 ## 离线使用
 
-下载 `index.html`，用支持 WebGL 2 的 Chrome 或 Edge 打开。若下载链接显示了 HTML 源码，可以用浏览器的「另存为」将它保存为 `index.html`。Three.js、手势识别模型和运行文件都内置在 HTML 中，打开后无需联网或安装依赖。
+用支持 WebGL 2 的 Chrome 或 Edge 打开在线版。网页加载后，按 `Ctrl+S`（macOS 用 `⌘S`），保存类型选择「网页，仅 HTML」，文件名填 `index.html`（约 32 MiB）。之后用浏览器打开保存的文件即可离线运行。Three.js、手势识别模型和运行文件都内置在 HTML 中。
 
 也可以克隆仓库后，在浏览器中打开仓库根目录的 `index.html`。
 
@@ -37,4 +37,5 @@ cd particle-christmas-tree
 - **新增手势与键盘控制**：切换圣诞树和粒子球形态，支持抓取挂件。摄像头小窗会显示手部骨架和识别状态。
 - **新增照片与礼物互动**：支持选取或拖入照片、逐张移除和一键清空。未添加照片时，礼物里会展示默认祝福卡。
 - **新增实时合成音效**：用 Web Audio 生成音效，离线也能播放。
+- **更新场景**：开场粒子从湖面卷起成树，背景新增多层雪山及其湖面倒影。
 - **开场渲染预热**：在动画开始前预编译场景中稍后才会出现的着色器，减少效果首次出现时的卡顿。
